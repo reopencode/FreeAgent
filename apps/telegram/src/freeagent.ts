@@ -11,8 +11,15 @@ export type StreamEvent =
 export interface ProviderInfo {
   id: string
   name: string
+  kind: 'api' | 'web' | 'app'
   enabled: boolean
   status: { state: 'ready' | 'needs_setup' | 'unavailable' | 'error'; message?: string }
+}
+
+/** A model id the bot can offer after an API provider is chosen. */
+export interface ModelChoice {
+  id: string
+  name: string
 }
 
 export class NotFoundError extends Error {
@@ -120,7 +127,18 @@ export class FreeAgentClient {
     const res = await this.request('/api/providers')
     if (!res.ok) return this.fail(res)
     const list = (await res.json()) as ProviderInfo[]
-    return list.map((p) => ({ id: p.id, name: p.name, enabled: p.enabled, status: p.status }))
+    return list.map((p) => ({ id: p.id, name: p.name, kind: p.kind, enabled: p.enabled, status: p.status }))
+  }
+
+  async listModels(providerId: string): Promise<ModelChoice[]> {
+    const res = await this.request(`/api/providers/${encodeURIComponent(providerId)}/models`)
+    if (!res.ok) return this.fail(res)
+    const list = (await res.json()) as { id?: unknown; name?: unknown }[]
+    if (!Array.isArray(list)) return []
+    return list.flatMap((m) => {
+      if (typeof m.id !== 'string' || !m.id) return []
+      return [{ id: m.id, name: typeof m.name === 'string' && m.name ? m.name : m.id }]
+    })
   }
 
   async abort(chatId: string): Promise<boolean> {

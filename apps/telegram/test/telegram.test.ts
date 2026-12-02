@@ -166,6 +166,7 @@ describe('bot', () => {
         setTarget: async () => undefined,
         abort: async () => true,
         listProviders: async () => [],
+        listModels: async () => [],
         sendMessage: async (_id, _text, onEvent) => {
           onEvent({ type: 'text', text: 'Hello there' })
           onEvent({ type: 'done', message: { content: 'Hello there' } })
@@ -262,7 +263,13 @@ describe('bot', () => {
     expect(targets).toEqual(['auto', 'auto-code'])
   })
 
-  const provider = (id: string, name: string, state: 'ready' | 'needs_setup' | 'unavailable' | 'error', enabled = true) => ({ id, name, enabled, status: { state } })
+  const provider = (
+    id: string,
+    name: string,
+    state: 'ready' | 'needs_setup' | 'unavailable' | 'error',
+    enabled = true,
+    kind: 'api' | 'web' | 'app' = 'api'
+  ) => ({ id, name, kind, enabled, status: { state } })
 
   it('offers Auto plus only enabled, ready providers on /target', async () => {
     const h = harness([5], {
@@ -299,6 +306,132 @@ describe('bot', () => {
     expect(String(edit?.payload.text)).toContain('Current target: gemini-api')
     const rows = (edit?.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard
     expect(rows.flat().map((b) => b.text)).toEqual(['Auto', '✓ Gemini'])
+  })
+
+  it('asks for a model after an API provider with several models', async () => {
+    const set: string[] = []
+    const h = harness([5], {
+      setTarget: async (_id, t) => void set.push(t),
+      listProviders: async () => [provider('gemini-api', 'Gemini', 'ready')],
+      listModels: async () => [
+        { id: 'gemini-2.5-flash', name: 'Flash' },
+        { id: 'gemini-2.5-pro', name: 'Pro' }
+      ]
+    })
+    await h.say('/target')
+    await h.press('t:gemini-api')
+    expect(set).toEqual([])
+    const edit = h.calls.filter((c) => c.method === 'editMessageText').at(-1)
+    expect(String(edit?.payload.text)).toBe('Current target: auto\nChoose a model for Gemini:')
+    const rows = (edit?.payload.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard
+    expect(rows.flat().map((b) => [b.text, b.callback_data])).toEqual([
+      ['Default model', 'td:gemini-api'],
+      ['Flash', 'mm:gemini-api:0'],
+      ['Pro', 'mm:gemini-api:1'],
+      ['Back', 'tb']
+    ])
+    await h.press('mm:gemini-api:1')
+    expect(set).toEqual(['gemini-api::gemini-2.5-pro'])
+    expect(h.links.get(5)).toEqual({ chatId: 'chat_1', target: 'gemini-api::gemini-2.5-pro' })
+    const chosen = h.calls.filter((c) => c.method === 'editMessageText').at(-1)
+    expect(String(chosen?.payload.text)).toContain('Current target: gemini-api::gemini-2.5-pro')
+    const chosenRows = (chosen?.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text)
+    expect(chosenRows).toContain('✓ Pro')
+  })
+
+  it('sets the provider default from the model page and can go back', async () => {
+    const set: string[] = []
+    const h = harness([5], {
+      setTarget: async (_id, t) => void set.push(t),
+      listProviders: async () => [provider('gemini-api', 'Gemini', 'ready')],
+      listModels: async () => [
+        { id: 'gemini-2.5-flash', name: 'Flash' },
+        { id: 'gemini-2.5-pro', name: 'Pro' }
+      ]
+    })
+    await h.press('t:gemini-api')
+    await h.press('td:gemini-api')
+    expect(set).toEqual(['gemini-api'])
+    expect(h.links.get(5)).toEqual({ chatId: 'chat_1', target: 'gemini-api' })
+    await h.press('tb')
+    const edit = h.calls.filter((c) => c.method === 'editMessageText').at(-1)
+    expect(String(edit?.payload.text)).toContain('Choose a provider:')
+    const rows = (edit?.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text)
+    expect(rows).toContain('✓ Gemini')
+  })
+
+  it('pages through a long model list', async () => {
+    const h = harness([5], {
+      listProviders: async () => [provider('openrouter', 'OpenRouter', 'ready')],
+      listModels: async () => Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    })
+    await h.press('t:openrouter')
+    const first = (h.calls.filter((c) => c.method === 'editMessageText').at(-1)?.payload.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat()
+    expect(first.map((b) => b.text)).toContain('Model 0')
+    expect(first.map((b) => b.text)).not.toContain('Model 8')
+    expect(first.map((b) => b.callback_data)).toContain('mp:openrouter:1')
+    expect(String(h.calls.filter((c) => c.method === 'editMessageText').at(-1)?.payload.text)).toContain('(1/2)')
+    await h.press('mp:openrouter:1')
+    const secondEdit = h.calls.filter((c) => c.method === 'editMessageText').at(-1)
+    const second = (secondEdit?.payload.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard.flat()
+    expect(second.map((b) => b.text)).toContain('Model 8')
+    expect(second.map((b) => b.text)).not.toContain('Model 0')
+    expect(second.map((b) => b.callback_data)).toContain('mp:openrouter:0')
+    expect(String(secondEdit?.payload.text)).toContain('(2/2)')
+  })
+
+  it('sets the provider when its model list cannot be loaded', async () => {
+    const set: string[] = []
+    const h = harness([5], {
+      setTarget: async (_id, t) => void set.push(t),
+      listProviders: async () => [provider('gemini-api', 'Gemini', 'ready')],
+      listModels: async () => {
+        throw new Error('down')
+      }
+    })
+    await h.press('t:gemini-api')
+    expect(set).toEqual(['gemini-api'])
+    expect(h.links.get(5)).toEqual({ chatId: 'chat_1', target: 'gemini-api' })
+    const answer = h.calls.find((c) => c.method === 'answerCallbackQuery')
+    expect(String(answer?.payload.text)).toContain('Could not load models: down')
+    expect(answer?.payload.show_alert).toBe(true)
+  })
+
+  it('asks again when the chosen model is no longer listed', async () => {
+    let calls = 0
+    const h = harness([5], {
+      listProviders: async () => [provider('gemini-api', 'Gemini', 'ready')],
+      listModels: async () => {
+        calls += 1
+        return calls === 1
+          ? [
+              { id: 'a', name: 'A' },
+              { id: 'b', name: 'B' }
+            ]
+          : [{ id: 'a', name: 'A' }]
+      }
+    })
+    await h.press('t:gemini-api')
+    await h.press('mm:gemini-api:1')
+    expect(h.links.get(5)).toBeUndefined()
+    expect(h.calls.filter((c) => c.method === 'answerCallbackQuery').at(-1)?.payload.text).toBe('That model is no longer listed. Pick again.')
+  })
+
+  it('sets a non-API provider without loading models', async () => {
+    let listed = 0
+    const h = harness([5], {
+      listProviders: async () => [provider('opencode', 'OpenCode', 'ready', true, 'app')],
+      listModels: async () => {
+        listed += 1
+        return [
+          { id: 'a', name: 'A' },
+          { id: 'b', name: 'B' }
+        ]
+      }
+    })
+    await h.press('t:opencode')
+    expect(listed).toBe(0)
+    expect(h.links.get(5)).toEqual({ chatId: 'chat_1', target: 'opencode' })
   })
 
   it('falls back to plain target info when the provider list cannot be loaded', async () => {

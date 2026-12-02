@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { ProviderSummary } from '@core/api-types'
+import { ModelCombobox } from '@/components/ui/model-combobox'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { AUTO_LABELS } from '@/lib/format'
 import { useModels, useProviders } from '@/lib/queries'
@@ -86,19 +87,16 @@ export function TargetPicker({ value, onChange, compact }: { value: string; onCh
         </span>
       )}
       {!isAuto && selected?.kind === 'api' && providerModels.length > 1 && (
-        <Select value={modelPart ?? '__default'} onValueChange={(m) => onChange(m === '__default' ? providerPart : `${providerPart}::${m}`)}>
-          <SelectTrigger size="sm" className="h-8 max-w-48 border-none bg-transparent text-muted-foreground shadow-none hover:bg-accent" aria-label="Model">
-            <SelectValue placeholder="Default model" />
-          </SelectTrigger>
-          <SelectContent position="popper" align="start" className="max-h-96">
-            <SelectItem value="__default">Default model</SelectItem>
-            {providerModels.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                <span className="truncate">{m.name}</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ModelCombobox
+          models={providerModels}
+          value={modelPart ?? ''}
+          allowEmpty
+          emptyLabel="Default model"
+          placeholder="Default model"
+          size="sm"
+          className="h-8 w-fit max-w-48 border-none bg-transparent text-muted-foreground shadow-none hover:bg-accent"
+          onChange={(m) => onChange(m ? `${providerPart}::${m}` : providerPart)}
+        />
       )}
     </div>
   )

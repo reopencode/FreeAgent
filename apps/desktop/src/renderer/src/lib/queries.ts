@@ -42,6 +42,7 @@ export const keys = {
   runs: (id: string) => ['runs', id] as const,
   providers: ['providers'] as const,
   models: ['models'] as const,
+  providerModels: (id: string) => ['provider-models', id] as const,
   settings: ['settings'] as const,
   info: ['info'] as const,
   mcp: ['mcp'] as const,
@@ -77,6 +78,13 @@ export const useRuns = (id: string | undefined) =>
   useQuery({ queryKey: keys.runs(id ?? ''), queryFn: () => api.get<AutomationRun[]>(`/api/automations/${id}/runs`), enabled: !!id, refetchInterval: 4_000 })
 export const useProviders = () => useQuery({ queryKey: keys.providers, queryFn: () => api.get<ProviderSummary[]>('/api/providers') })
 export const useModels = () => useQuery({ queryKey: keys.models, queryFn: () => api.get<{ auto: string[]; models: ModelOption[] }>('/api/models'), staleTime: 60_000 })
+export const useProviderModels = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.providerModels(id),
+    queryFn: () => api.get<{ id: string; name: string }[]>(`/api/providers/${encodeURIComponent(id)}/models`),
+    enabled,
+    staleTime: 60_000
+  })
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api.get<AppSettings>('/api/settings') })
 export const useInfo = () => useQuery({ queryKey: keys.info, queryFn: () => api.get<ServerInfo>('/api/info'), staleTime: Infinity })
 export const useMcpServers = () =>

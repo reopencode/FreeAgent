@@ -25,6 +25,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ModelCombobox } from '@/components/ui/model-combobox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -32,7 +33,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { useNav } from '@/lib/nav'
-import { keys, useInfo, useMcpServers, useMemories, usePlugins, useProviders, useSettings, useSkills, useTools } from '@/lib/queries'
+import { keys, useInfo, useMcpServers, useMemories, usePlugins, useProviderModels, useProviders, useSettings, useSkills, useTools } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 
 type Tab = 'providers' | 'integrations' | 'mcp' | 'general'
@@ -141,11 +142,13 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
   const [secret, setSecret] = useState('')
   const [config, setConfig] = useState<Record<string, unknown>>(p.config)
   const [siteOpen, setSiteOpen] = useState(false)
+  const providerModels = useProviderModels(p.id, open && p.kind === 'api')
   useEffect(() => setConfig(p.config), [p.config])
 
   const refresh = (): void => {
     void qc.invalidateQueries({ queryKey: keys.providers })
     void qc.invalidateQueries({ queryKey: keys.models })
+    void qc.invalidateQueries({ queryKey: keys.providerModels(p.id) })
   }
   const patch = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch(`/api/providers/${p.id}`, b), onSuccess: refresh, onError: (e) => toast.error(e.message) })
   const saveSecret = useMutation({
@@ -265,6 +268,20 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
                     <Switch checked={!!config[f.key]} onCheckedChange={(v) => setConfig({ ...config, [f.key]: v })} />
                     {f.label}
                   </label>
+                ) : p.kind === 'api' && f.key === 'model' && !(providerModels.isError && !providerModels.data) ? (
+                  <div key={f.key} className="grid gap-1.5">
+                    <Label className="text-xs">{f.label}</Label>
+                    <ModelCombobox
+                      models={providerModels.data ?? []}
+                      value={typeof config.model === 'string' ? config.model : ''}
+                      onChange={(id) => setConfig({ ...config, model: id })}
+                      allowEmpty
+                      emptyLabel="Provider default"
+                      placeholder={f.placeholder ?? 'Provider default'}
+                      loading={providerModels.isPending}
+                      aria-label={f.label}
+                    />
+                  </div>
                 ) : (
                   <div key={f.key} className="grid gap-1.5">
                     <Label className="text-xs">{f.label}</Label>
