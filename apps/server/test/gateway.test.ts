@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { OpenAICompatibleProvider } from '@freeagent/core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addFake, FakeProvider, testCore, type TestCore } from '../../../packages/core/test/helpers'
 import { createApp } from '../src/app'
 import { fromAnthropic, messageResponse, targetForModel } from '../src/gateway/anthropic'
@@ -127,5 +128,161 @@ describe('OpenAI gateway translation', () => {
   it('builds a completion with tool calls', () => {
     const res = completionResponse({ id: 'x', model: 'auto', text: '', toolCalls: [{ id: 'c1', name: 'f', arguments: '{}' }] }) as { choices: { finish_reason: string }[] }
     expect(res.choices[0].finish_reason).toBe('tool_calls')
+  })
+})
+
+describe('API passthrough', () => {
+  let core: TestCore
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    await core?.cleanup()
+  })
+
+  const server = { host: '127.0.0.1', port: 0, token: 'tok', version: 'test' } as const
+
+  function relayBox(): OpenAICompatibleProvider {
+    return new OpenAICompatibleProvider({
+      id: 'relaybox',
+      name: 'Relay Box',
+      description: 'test',
+      baseUrl: () => 'https://relay.test/v1',
+      apiKey: () => 'provider-key',
+      headers: () => ({ 'X-Title': 'FreeAgent' }),
+      defaultModel: () => 'real-model',
+      fallbackModels: ['real-model']
+    })
+  }
+
+  it('forwards the body with only the model rewritten and returns the provider response', async () => {
+    core = testCore()
+    addFake(core, relayBox(), 10)
+    core.store.updateSettings({ apiPassthrough: true })
+    const seen: { url: string; body: unknown; authorization: string | null; title: string | null }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      const body = JSON.parse(String(init?.body)) as { stream?: boolean }
+      seen.push({ url: String(input), body, authorization: headers.get('authorization'), title: headers.get('x-title') })
+      if (body.stream) {
+        return new Response('data: {"raw":true}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(JSON.stringify({ id: 'upstream', kept: true }), { status: 201, headers: { 'content-type': 'application/json' } })
+    })
+    const app = createApp(core, { ...server, dataDir: core.registry.dataDir }, new Scheduler(core))
+    const payload = {
+      model: 'relaybox::real-model',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [{ type: 'function', function: { name: 'f', description: 'x'.repeat(120), parameters: { type: 'object' } } }],
+      tool_choice: 'required',
+      temperature: 0.2,
+      user: 'agent-1',
+      stream: false
+    }
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    expect(res.status).toBe(201)
+    expect(await res.json()).toEqual({ id: 'upstream', kept: true })
+    expect(seen).toEqual([
+      {
+        url: 'https://relay.test/v1/chat/completions',
+        authorization: 'Bearer provider-key',
+        title: 'FreeAgent',
+        body: { ...payload, model: 'real-model' }
+      }
+    ])
+
+    const stream = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ ...payload, stream: true })
+    })
+    expect(stream.status).toBe(200)
+    expect(stream.headers.get('content-type')).toContain('text/event-stream')
+    expect(await stream.text()).toBe('data: {"raw":true}\n\n')
+  })
+
+  it('forwards Anthropic messages without translating them', async () => {
+    core = testCore()
+    addFake(core, relayBox(), 10)
+    core.store.updateSettings({ apiPassthrough: true })
+    const seen: { url: string; body: unknown; version: string | null }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      seen.push({ url: String(input), body: JSON.parse(String(init?.body)), version: headers.get('anthropic-version') })
+      return new Response(JSON.stringify({ id: 'msg_upstream', usage: { input_tokens: 2262 } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const app = createApp(core, { ...server, dataDir: core.registry.dataDir }, new Scheduler(core))
+    const payload = {
+      model: 'relaybox::real-model',
+      system: 'You are Claude Code.',
+      max_tokens: 8,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      tools: [{ name: 'Bash', description: 'Run', input_schema: { type: 'object', properties: { command: { type: 'string' } } } }]
+    }
+    const res = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify(payload)
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ id: 'msg_upstream', usage: { input_tokens: 2262 } })
+    expect(seen).toEqual([{ url: 'https://relay.test/v1/messages', version: '2023-06-01', body: { ...payload, model: 'real-model' } }])
+
+    const count = await app.request('/v1/messages/count_tokens', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    expect(count.status).toBe(200)
+    expect(seen[1].url).toBe('https://relay.test/v1/messages/count_tokens')
+    expect(seen[1].body).toEqual({ ...payload, model: 'real-model' })
+  })
+
+  it('refuses auto and Gemini', async () => {
+    core = testCore()
+    addFake(core, relayBox(), 10)
+    core.store.updateProviderSettings('gemini-api', { enabled: true })
+    core.store.updateSettings({ apiPassthrough: true })
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('fetch should not be called')
+    })
+    const app = createApp(core, { ...server, dataDir: core.registry.dataDir }, new Scheduler(core))
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    expect((await post('/v1/chat/completions', { model: 'auto', messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
+    expect((await post('/v1/chat/completions', { model: 'gemini-api::gemini-2.0-flash', messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
+    expect((await post('/v1/messages', { model: 'auto', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
+  })
+
+  it('keeps the rewritten completion when pass-through is off', async () => {
+    core = testCore()
+    addFake(core, new FakeProvider('openrouter', { reply: 'wrapped' }), 10)
+    core.store.updateSettings({ apiPassthrough: false })
+    const app = createApp(core, { ...server, dataDir: core.registry.dataDir }, new Scheduler(core))
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'openrouter::m', messages: [{ role: 'user', content: 'hi' }] })
+    })
+    expect(res.status).toBe(200)
+    const json = (await res.json()) as { object: string; choices: { message: { content: string } }[] }
+    expect(json.object).toBe('chat.completion')
+    expect(json.choices[0].message.content).toBe('wrapped')
+
+    const msg = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'openrouter::m', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] })
+    })
+    expect(msg.status).toBe(200)
+    const anthropic = (await msg.json()) as { type: string; content: { type: string; text: string }[] }
+    expect(anthropic.type).toBe('message')
+    expect(anthropic.content).toEqual([{ type: 'text', text: 'wrapped' }])
   })
 })

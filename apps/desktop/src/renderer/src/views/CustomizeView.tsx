@@ -998,6 +998,22 @@ function GeneralTab(): React.JSX.Element {
         <Row title="Fall back from a chosen provider" hint="If the provider you picked fails, try the next one instead of stopping.">
           <Switch checked={s.fallbackOnExplicit} onCheckedChange={(v) => update.mutate({ fallbackOnExplicit: v })} />
         </Row>
+        <Row
+          title="Pass API requests through"
+          hint="When on, another agent's POST /v1/chat/completions and POST /v1/messages are sent to that provider as-is. The model must be provider::model. Auto, Gemini, websites, and apps are refused."
+        >
+          <Switch checked={s.apiPassthrough} onCheckedChange={(v) => update.mutate({ apiPassthrough: v })} />
+        </Row>
+        <Row
+          title="Log provider traffic"
+          hint={
+            info.data
+              ? `Saves only the raw request and response of API providers. Desktop, Telegram, and the exported API write ${info.data.dataDir}/provider.log`
+              : 'Saves only the raw request and response of API providers. Desktop, Telegram, and the exported API write the same file.'
+          }
+        >
+          <Switch checked={s.providerLog} onCheckedChange={(v) => update.mutate({ providerLog: v })} />
+        </Row>
         <Row title="Show browser windows" hint="Show the browser while website providers work. When off, a window still opens by itself if a site asks for a human check.">
           <Switch checked={s.showBrowser} onCheckedChange={(v) => update.mutate({ showBrowser: v })} />
         </Row>

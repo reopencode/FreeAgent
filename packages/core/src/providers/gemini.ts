@@ -10,6 +10,7 @@ import {
   type Provider,
   type ProviderStatus
 } from '../types'
+import { logProviderFailure, teeProviderResponse, type ProviderWireLog } from '../provider-log'
 import { readSse } from '../util'
 import { inferTags } from './tags'
 
@@ -92,7 +93,8 @@ export class GeminiProvider implements Provider {
 
   constructor(
     private readonly apiKey: () => string | undefined,
-    private readonly configuredModel: () => string | undefined
+    private readonly configuredModel: () => string | undefined,
+    private readonly wireLog?: ProviderWireLog
   ) {}
 
   async status(): Promise<ProviderStatus> {
@@ -147,18 +149,25 @@ export class GeminiProvider implements Provider {
       ]
     }
 
+    const payload = JSON.stringify(body)
+    const path = `models/${model}:streamGenerateContent`
+    const log = this.wireLog
+    const meta = log ? { dir: log.dir, providerId: this.id, path, request: payload } : undefined
     let res: Response
     try {
-      res = await fetch(`${BASE}/models/${model}:streamGenerateContent?alt=sse`, {
+      res = await fetch(`${BASE}/${path}?alt=sse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify(body),
+        body: payload,
         signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000)
       })
     } catch (err) {
       if (opts.signal?.aborted) throw new ProviderError(this.id, 'aborted', 'Request was cancelled')
-      throw new ProviderError(this.id, 'server', `Network error: ${err instanceof Error ? err.message : String(err)}`)
+      const msg = err instanceof Error ? err.message : String(err)
+      if (log?.enabled() && meta) logProviderFailure(meta, `Network error: ${msg}`)
+      throw new ProviderError(this.id, 'server', `Network error: ${msg}`)
     }
+    if (log?.enabled() && meta) res = teeProviderResponse(res, meta)
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => '')
       let msg = text.slice(0, 300)

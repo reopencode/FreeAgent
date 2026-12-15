@@ -10,6 +10,7 @@ import {
   type ProviderStatus,
   type ToolCall
 } from '../types'
+import { logProviderFailure, teeProviderResponse, type ProviderWireLog } from '../provider-log'
 import { readSse } from '../util'
 import { inferTags } from './tags'
 
@@ -46,6 +47,8 @@ export interface OpenAICompatibleConfig {
   /** Restricts the model list, e.g. to `:free` models. */
   filterModel?: (m: { id: string; pricing?: { prompt?: string; completion?: string } }, hasKey: boolean) => boolean
   tags?: CapabilityTag[]
+  /** When enabled, appends this call's request and response bodies. Read live so the switch applies immediately. */
+  wireLog?: ProviderWireLog
 }
 
 interface OpenAIContentPart {
@@ -221,17 +224,32 @@ export class OpenAICompatibleProvider implements Provider {
     return (await this.models())[0]?.id
   }
 
-  private async post(body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+  /** Posts the caller's JSON as-is to `chat/completions`, `messages`, or `messages/count_tokens`. */
+  relay(path: string, body: Record<string, unknown>, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<Response> {
+    if (!this.cfg.baseUrl()) throw new ProviderError(this.id, 'bad_request', `${this.name} has no base URL`)
+    return this.post(path, body, signal, extraHeaders)
+  }
+
+  relayChatCompletions(body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+    return this.relay('chat/completions', body, signal)
+  }
+
+  private async post(path: string, body: Record<string, unknown>, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<Response> {
+    const payload = JSON.stringify(body)
+    const log = this.cfg.wireLog
+    const meta = log ? { dir: log.dir, providerId: this.id, path, request: payload } : undefined
     try {
-      return await fetch(`${this.cfg.baseUrl()}/chat/completions`, {
+      const res = await fetch(`${this.cfg.baseUrl()}/${path}`, {
         method: 'POST',
-        headers: this.headers(),
-        body: JSON.stringify(body),
+        headers: { ...this.headers(), ...extraHeaders },
+        body: payload,
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000)
       })
+      return log?.enabled() && meta ? teeProviderResponse(res, meta) : res
     } catch (err) {
       if (signal?.aborted) throw new ProviderError(this.id, 'aborted', 'Request was cancelled')
       const msg = err instanceof Error ? err.message : String(err)
+      if (log?.enabled() && meta) logProviderFailure(meta, `Network error: ${msg}`)
       throw new ProviderError(this.id, /timeout/i.test(msg) ? 'timeout' : 'server', `Network error: ${msg}`)
     }
   }
@@ -251,12 +269,12 @@ export class OpenAICompatibleProvider implements Provider {
       body.tools = opts.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
     }
 
-    let res = await this.post(body, opts.signal)
+    let res = await this.post('chat/completions', body, opts.signal)
     if (res.status === 400) {
       // Some OpenAI clones reject `stream_options`; try once more without it.
       await res.body?.cancel().catch(() => undefined)
       delete body.stream_options
-      res = await this.post(body, opts.signal)
+      res = await this.post('chat/completions', body, opts.signal)
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => '')

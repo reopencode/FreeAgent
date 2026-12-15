@@ -139,7 +139,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxAgentSteps: 12,
   minimalAgentProviders: [],
   disabledTools: [],
-  httpProxy: ''
+  httpProxy: '',
+  apiPassthrough: false,
+  providerLog: false
 }
 
 export class Store {

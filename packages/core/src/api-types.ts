@@ -217,6 +217,10 @@ export interface AppSettings {
   disabledTools: string[]
   /** HTTP(S) proxy for provider APIs and web tools. Empty means a direct connection. */
   httpProxy: string
+  /** When true, POST /v1/chat/completions is forwarded to the named OpenAI-compatible provider without rewriting. */
+  apiPassthrough: boolean
+  /** When true, raw API request and response bodies are appended to provider.log. */
+  providerLog: boolean
 }
 
 export interface ServerInfo {

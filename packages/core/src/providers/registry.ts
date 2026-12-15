@@ -8,6 +8,7 @@ import { str, type ProviderContext } from './context'
 import { GeminiProvider } from './gemini'
 import { MockProvider } from './mock'
 import { id as newId } from '../util'
+import type { ProviderWireLog } from '../provider-log'
 import { normalizeBaseUrl, OpenAICompatibleProvider } from './openai-compatible'
 import { ProfilePool } from './web/browser'
 import { WEB_SITES } from './web/sites'
@@ -143,11 +144,12 @@ export class ProviderRegistry {
         headers: () => ({ 'HTTP-Referer': 'https://github.com/freeagent-desktop', 'X-Title': 'FreeAgent' }),
         defaultModel: () => str(or.config().model),
         fallbackModels: ['openrouter/free'],
-        filterModel: (m) => m.id.endsWith(':free') || m.id === 'openrouter/free'
+        filterModel: (m) => m.id.endsWith(':free') || m.id === 'openrouter/free',
+        wireLog: this.wireLog()
       })
     )
     const gm = ctx('gemini-api')
-    this.add(new GeminiProvider(gm.secret, () => str(gm.config().model)))
+    this.add(new GeminiProvider(gm.secret, () => str(gm.config().model), this.wireLog()))
     for (const site of WEB_SITES) {
       const providerId = `web-${site.id.replace(/-web$/, '')}`
       this.add(new WebChatProvider(site.id, ctx(providerId), this.pool))
@@ -159,6 +161,10 @@ export class ProviderRegistry {
 
     for (const [pid, d] of Object.entries(DEFAULTS)) store.ensureProvider(pid, { enabled: d.enabled, priority: d.priority })
     for (const pid of store.listProviderIds(CUSTOM_PREFIX)) this.addCustom(pid)
+  }
+
+  private wireLog(): ProviderWireLog {
+    return { enabled: () => this.store.getSettings().providerLog, dir: this.dataDir }
   }
 
   private ctx(providerId: string): ProviderContext {
@@ -198,7 +204,8 @@ export class ProviderRegistry {
       fallbackModels: () => {
         const m = str(c.config().model)
         return m ? [m] : []
-      }
+      },
+      wireLog: this.wireLog()
     })
     this.add(p)
     return p

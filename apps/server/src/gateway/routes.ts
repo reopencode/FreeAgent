@@ -1,6 +1,6 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import { AUTO_MODEL, AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, providerCombos, type Core, type ToolCall } from '@freeagent/core'
+import { AUTO_MODEL, AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, providerCombos, type Core, type Provider, type ToolCall } from '@freeagent/core'
 import { estimateTokens, fromAnthropic, messageResponse, targetForModel, type AnthropicRequest } from './anthropic'
 import { chunk, completionResponse, fromOpenAI, type OpenAIRequest } from './openai'
 
@@ -11,6 +11,64 @@ function errorStatus(err: unknown): number {
 }
 
 const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+type RelayProvider = Provider & {
+  relay(path: string, body: Record<string, unknown>, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<Response>
+}
+
+function relayProvider(provider: Provider): RelayProvider | undefined {
+  const candidate = provider as Partial<RelayProvider>
+  if (typeof candidate.relay !== 'function') return undefined
+  return provider as RelayProvider
+}
+
+function invalid(c: Context, message: string, anthropic = false): Response {
+  if (anthropic) return c.json({ type: 'error', error: { type: 'invalid_request_error', message } }, 400)
+  return c.json({ error: { message, type: 'invalid_request_error' } }, 400)
+}
+
+/** Forwards the JSON body to the named provider. `model` loses its `provider::` prefix. Nothing else is rewritten. */
+async function relayPassthrough(c: Context, core: Core, path: string): Promise<Response> {
+  const anthropic = path.startsWith('messages')
+  let body: Record<string, unknown>
+  try {
+    const parsed = await c.req.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return invalid(c, 'JSON object is required', anthropic)
+    body = parsed as Record<string, unknown>
+  } catch {
+    return invalid(c, 'invalid JSON', anthropic)
+  }
+
+  const model = typeof body.model === 'string' ? body.model : ''
+  const target = parseTarget(model)
+  if (!target.providerId || !target.model || target.modelAuto) {
+    return invalid(c, 'Pass-through needs a model of the form provider::model. auto and provider::@auto are not forwarded.', anthropic)
+  }
+  const provider = core.registry.resolve(target.providerId)
+  if (!provider) return invalid(c, `Unknown provider "${target.providerId}"`, anthropic)
+  if (!core.registry.enabled(provider.id)) return invalid(c, `${provider.name} is disabled`, anthropic)
+  const combo = providerCombos(core.store.getProviderSettings(provider.id)?.config).find((item) => item.name === target.model)
+  if (combo) return invalid(c, `"${target.model}" is a combo, not a model the provider accepts`, anthropic)
+  const relay = relayProvider(provider)
+  if (!relay) return invalid(c, `${provider.name} cannot take a raw request. Pick an OpenAI-compatible provider.`, anthropic)
+
+  const extra: Record<string, string> = {}
+  const version = c.req.header('anthropic-version')
+  if (version) extra['anthropic-version'] = version
+  const beta = c.req.header('anthropic-beta')
+  if (beta) extra['anthropic-beta'] = beta
+
+  try {
+    const upstream = await relay.relay(path, { ...body, model: target.model }, c.req.raw.signal, extra)
+    const headers = new Headers()
+    const contentType = upstream.headers.get('content-type')
+    if (contentType) headers.set('content-type', contentType)
+    return new Response(upstream.body, { status: upstream.status, headers })
+  } catch (err) {
+    if (anthropic) return c.json({ type: 'error', error: { type: 'api_error', message: errMsg(err) } }, errorStatus(err) as 500)
+    return c.json({ error: { message: errMsg(err), type: 'provider_error' } }, errorStatus(err) as 500)
+  }
+}
 
 /** OpenAI- and Anthropic-compatible endpoints backed by the provider router. */
 export function gatewayRoutes(core: Core): Hono {
@@ -33,6 +91,7 @@ export function gatewayRoutes(core: Core): Hono {
   })
 
   app.post('/chat/completions', async (c) => {
+    if (core.store.getSettings().apiPassthrough) return relayPassthrough(c, core, 'chat/completions')
     const body = (await c.req.json()) as OpenAIRequest
     if (!Array.isArray(body.messages)) return c.json({ error: { message: 'messages is required', type: 'invalid_request_error' } }, 400)
     const { messages, tools } = fromOpenAI(body)
@@ -83,11 +142,13 @@ export function gatewayRoutes(core: Core): Hono {
   })
 
   app.post('/messages/count_tokens', async (c) => {
+    if (core.store.getSettings().apiPassthrough) return relayPassthrough(c, core, 'messages/count_tokens')
     const body = (await c.req.json()) as AnthropicRequest
     return c.json({ input_tokens: estimateTokens(body) })
   })
 
   app.post('/messages', async (c) => {
+    if (core.store.getSettings().apiPassthrough) return relayPassthrough(c, core, 'messages')
     const body = (await c.req.json()) as AnthropicRequest
     if (!Array.isArray(body.messages)) return c.json({ type: 'error', error: { type: 'invalid_request_error', message: 'messages is required' } }, 400)
     const { messages, tools } = fromAnthropic(body)
