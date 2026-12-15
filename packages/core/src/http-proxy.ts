@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { Agent, Dispatcher, ProxyAgent, setGlobalDispatcher } from 'undici'
 
 const PROXY_ERROR = 'HTTP proxy must be an http or https URL with a host'
@@ -31,6 +32,23 @@ export function httpProxyRoute(origin: string | URL | undefined): 'direct' | 'pr
   return host === 'localhost' || host === '127.0.0.1' || host === '::1' ? 'direct' : 'proxy'
 }
 
+/**
+ * Loopback is always direct. `useProxy === false` is direct. Missing or `true` uses the proxy.
+ * Web tools leave `useProxy` unset, so they keep the proxy.
+ */
+export function httpProxyDecision(origin: string | URL | undefined, useProxy: boolean | undefined): 'direct' | 'proxy' {
+  if (httpProxyRoute(origin) === 'direct') return 'direct'
+  if (useProxy === false) return 'direct'
+  return 'proxy'
+}
+
+const providerProxyChoice = new AsyncLocalStorage<boolean>()
+
+/** Runs `fn` so provider fetches inside it follow `useProxy`. Other fetches stay on the global proxy. */
+export function runWithProviderProxy<T>(useProxy: boolean, fn: () => T): T {
+  return providerProxyChoice.run(useProxy, fn)
+}
+
 class RoutedProxy extends Dispatcher {
   constructor(
     private readonly direct: Agent,
@@ -40,7 +58,7 @@ class RoutedProxy extends Dispatcher {
   }
 
   override dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler): boolean {
-    const next = httpProxyRoute(opts.origin) === 'direct' ? this.direct : this.proxy
+    const next = httpProxyDecision(opts.origin, providerProxyChoice.getStore()) === 'direct' ? this.direct : this.proxy
     return next.dispatch(opts, handler)
   }
 

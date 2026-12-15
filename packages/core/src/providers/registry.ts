@@ -145,11 +145,12 @@ export class ProviderRegistry {
         defaultModel: () => str(or.config().model),
         fallbackModels: ['openrouter/free'],
         filterModel: (m) => m.id.endsWith(':free') || m.id === 'openrouter/free',
+        useProxy: () => or.config().useProxy !== false,
         wireLog: this.wireLog()
       })
     )
     const gm = ctx('gemini-api')
-    this.add(new GeminiProvider(gm.secret, () => str(gm.config().model), this.wireLog()))
+    this.add(new GeminiProvider(gm.secret, () => str(gm.config().model), this.wireLog(), () => gm.config().useProxy !== false))
     for (const site of WEB_SITES) {
       const providerId = `web-${site.id.replace(/-web$/, '')}`
       this.add(new WebChatProvider(site.id, ctx(providerId), this.pool))
@@ -205,6 +206,7 @@ export class ProviderRegistry {
         const m = str(c.config().model)
         return m ? [m] : []
       },
+      useProxy: () => c.config().useProxy !== false,
       wireLog: this.wireLog()
     })
     this.add(p)

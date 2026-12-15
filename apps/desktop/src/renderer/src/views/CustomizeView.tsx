@@ -280,6 +280,16 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
             </div>
           )}
 
+          {p.kind === 'api' && (
+            <div className="grid gap-1">
+              <label className="flex items-center gap-2 text-sm">
+                <Switch checked={p.config.useProxy !== false} onCheckedChange={(useProxy) => patch.mutate({ config: { useProxy } })} aria-label={`Use proxy for ${p.name}`} />
+                Use proxy
+              </label>
+              <p className="text-xs text-muted-foreground">Uses the HTTP proxy from General. Off sends this provider direct for chat, Telegram, and the exported API.</p>
+            </div>
+          )}
+
           {p.setup.fields.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-2">
               {p.setup.fields.map((f) =>
@@ -1051,7 +1061,7 @@ function GeneralTab(): React.JSX.Element {
         <div className="py-3">
           <p className="text-sm font-medium">HTTP proxy</p>
           <p className="text-xs text-muted-foreground">
-            Used for provider APIs and web tools. Leave empty for a direct connection. Example: http://127.0.0.1:7890
+            Used by API providers that have Use proxy on, and by web tools. Leave empty for a direct connection. Example: http://127.0.0.1:7890
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Input

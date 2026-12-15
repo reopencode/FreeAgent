@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { httpProxyRoute, parseHttpProxy } from '../src/http-proxy'
+import { httpProxyDecision, httpProxyRoute, parseHttpProxy } from '../src/http-proxy'
 
 describe('parseHttpProxy', () => {
   it('treats empty values as a direct connection', () => {
@@ -33,5 +33,21 @@ describe('httpProxyRoute', () => {
     expect(httpProxyRoute('https://generativelanguage.googleapis.com')).toBe('proxy')
     expect(httpProxyRoute('http://192.168.1.10:11434')).toBe('proxy')
     expect(httpProxyRoute(undefined)).toBe('proxy')
+  })
+})
+
+describe('httpProxyDecision', () => {
+  it('keeps loopback direct even when the provider asks for the proxy', () => {
+    expect(httpProxyDecision('http://127.0.0.1:11434', true)).toBe('direct')
+    expect(httpProxyDecision('http://localhost:11434/v1', undefined)).toBe('direct')
+  })
+
+  it('sends a provider with use proxy off direct', () => {
+    expect(httpProxyDecision('https://generativelanguage.googleapis.com', false)).toBe('direct')
+  })
+
+  it('uses the proxy when the choice is on or unset', () => {
+    expect(httpProxyDecision('https://openrouter.ai', true)).toBe('proxy')
+    expect(httpProxyDecision('https://html.duckduckgo.com/html/', undefined)).toBe('proxy')
   })
 })

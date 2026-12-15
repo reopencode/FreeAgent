@@ -215,7 +215,7 @@ export interface AppSettings {
   minimalAgentProviders: string[]
   /** Tool names left out of Agent mode. Missing or empty means every tool is sent. */
   disabledTools: string[]
-  /** HTTP(S) proxy for provider APIs and web tools. Empty means a direct connection. */
+  /** HTTP(S) proxy for API providers with Use proxy on, and for web tools. Empty means a direct connection. */
   httpProxy: string
   /** When true, POST /v1/chat/completions is forwarded to the named OpenAI-compatible provider without rewriting. */
   apiPassthrough: boolean

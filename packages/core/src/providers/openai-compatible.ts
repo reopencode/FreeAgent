@@ -10,6 +10,7 @@ import {
   type ProviderStatus,
   type ToolCall
 } from '../types'
+import { runWithProviderProxy } from '../http-proxy'
 import { logProviderFailure, teeProviderResponse, type ProviderWireLog } from '../provider-log'
 import { readSse } from '../util'
 import { inferTags } from './tags'
@@ -47,6 +48,8 @@ export interface OpenAICompatibleConfig {
   /** Restricts the model list, e.g. to `:free` models. */
   filterModel?: (m: { id: string; pricing?: { prompt?: string; completion?: string } }, hasKey: boolean) => boolean
   tags?: CapabilityTag[]
+  /** Read live. Missing means this provider uses the HTTP proxy from General. */
+  useProxy?: () => boolean
   /** When enabled, appends this call's request and response bodies. Read live so the switch applies immediately. */
   wireLog?: ProviderWireLog
 }
@@ -164,6 +167,14 @@ export class OpenAICompatibleProvider implements Provider {
     return typeof this.cfg.fallbackModels === 'function' ? this.cfg.fallbackModels() : this.cfg.fallbackModels
   }
 
+  private wantsProxy(): boolean {
+    return this.cfg.useProxy ? this.cfg.useProxy() : true
+  }
+
+  private fetch(input: string, init: RequestInit): Promise<Response> {
+    return runWithProviderProxy(this.wantsProxy(), () => fetch(input, init))
+  }
+
   private headers(): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json', ...(this.cfg.headers?.() ?? {}) }
     const key = this.cfg.apiKey()
@@ -185,7 +196,7 @@ export class OpenAICompatibleProvider implements Provider {
     if (!baseUrl) return fallback
     if (!opts?.fresh && this.modelCache && this.modelCache.baseUrl === baseUrl && Date.now() - this.modelCache.at < 60 * 60 * 1000) return this.modelCache.models
     try {
-      const res = await fetch(`${baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(10_000) })
+      const res = await this.fetch(`${baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(10_000) })
       if (!res.ok) return fallback
       const body = (await res.json()) as {
         data?: {
@@ -239,7 +250,7 @@ export class OpenAICompatibleProvider implements Provider {
     const log = this.cfg.wireLog
     const meta = log ? { dir: log.dir, providerId: this.id, path, request: payload } : undefined
     try {
-      const res = await fetch(`${this.cfg.baseUrl()}/${path}`, {
+      const res = await this.fetch(`${this.cfg.baseUrl()}/${path}`, {
         method: 'POST',
         headers: { ...this.headers(), ...extraHeaders },
         body: payload,

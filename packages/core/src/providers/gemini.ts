@@ -10,6 +10,7 @@ import {
   type Provider,
   type ProviderStatus
 } from '../types'
+import { runWithProviderProxy } from '../http-proxy'
 import { logProviderFailure, teeProviderResponse, type ProviderWireLog } from '../provider-log'
 import { readSse } from '../util'
 import { inferTags } from './tags'
@@ -94,8 +95,13 @@ export class GeminiProvider implements Provider {
   constructor(
     private readonly apiKey: () => string | undefined,
     private readonly configuredModel: () => string | undefined,
-    private readonly wireLog?: ProviderWireLog
+    private readonly wireLog?: ProviderWireLog,
+    private readonly useProxy: () => boolean = () => true
   ) {}
+
+  private fetch(input: string, init: RequestInit): Promise<Response> {
+    return runWithProviderProxy(this.useProxy(), () => fetch(input, init))
+  }
 
   async status(): Promise<ProviderStatus> {
     return this.apiKey() ? { state: 'ready' } : { state: 'needs_setup', message: 'Add a Google AI Studio API key in Customize.' }
@@ -107,7 +113,7 @@ export class GeminiProvider implements Provider {
     const key = this.apiKey()
     if (!key) return fallback
     try {
-      const res = await fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) })
+      const res = await this.fetch(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10_000) })
       if (!res.ok) return fallback
       const body = (await res.json()) as { models?: { name: string; displayName?: string; inputTokenLimit?: number; supportedGenerationMethods?: string[] }[] }
       const models = (body.models ?? [])
@@ -155,7 +161,7 @@ export class GeminiProvider implements Provider {
     const meta = log ? { dir: log.dir, providerId: this.id, path, request: payload } : undefined
     let res: Response
     try {
-      res = await fetch(`${BASE}/${path}?alt=sse`, {
+      res = await this.fetch(`${BASE}/${path}?alt=sse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: payload,
