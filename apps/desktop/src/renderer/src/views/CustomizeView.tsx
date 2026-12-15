@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppSettings, ProviderSummary } from '@core/api-types'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { AUTO_MODEL, providerCombos, type ProviderCombo } from '@core/types'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   AppWindow,
   ArrowDown,
@@ -15,6 +16,7 @@ import {
   LogIn,
   Plug,
   Plus,
+  RefreshCw,
   Trash2,
   Zap
 } from 'lucide-react'
@@ -41,6 +43,23 @@ type Tab = 'providers' | 'integrations' | 'mcp' | 'general'
 function openExternal(url: string): void {
   if (window.freeagent) void window.freeagent.openExternal(url)
   else window.open(url, '_blank', 'noopener')
+}
+
+function RefreshModelsButton({ id, spinning }: { id: string; spinning: boolean }): React.JSX.Element {
+  const qc = useQueryClient()
+  return (
+    <Button type="button" size="icon-xs" variant="ghost" aria-label="Refresh models" disabled={spinning} onClick={() => void reloadModels(qc, id)}>
+      <RefreshCw className={spinning ? 'animate-spin' : ''} />
+    </Button>
+  )
+}
+
+function reloadModels(qc: QueryClient, id: string): Promise<unknown> {
+  return qc.fetchQuery({
+    queryKey: keys.providerModels(id),
+    staleTime: 0,
+    queryFn: () => api.get<{ id: string; name: string }[]>(`/api/providers/${encodeURIComponent(id)}/models?fresh=1`)
+  })
 }
 
 function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }): React.JSX.Element {
@@ -142,6 +161,7 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
   const [secret, setSecret] = useState('')
   const [config, setConfig] = useState<Record<string, unknown>>(p.config)
   const [siteOpen, setSiteOpen] = useState(false)
+  const [comboOpen, setComboOpen] = useState(false)
   const providerModels = useProviderModels(p.id, open && p.kind === 'api')
   useEffect(() => setConfig(p.config), [p.config])
 
@@ -270,7 +290,10 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
                   </label>
                 ) : p.kind === 'api' && f.key === 'model' && !(providerModels.isError && !providerModels.data) ? (
                   <div key={f.key} className="grid gap-1.5">
-                    <Label className="text-xs">{f.label}</Label>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs">{f.label}</Label>
+                      <RefreshModelsButton id={p.id} spinning={providerModels.isFetching} />
+                    </div>
                     <ModelCombobox
                       models={providerModels.data ?? []}
                       value={typeof config.model === 'string' ? config.model : ''}
@@ -278,7 +301,7 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
                       allowEmpty
                       emptyLabel="Provider default"
                       placeholder={f.placeholder ?? 'Provider default'}
-                      loading={providerModels.isPending}
+                      loading={providerModels.isFetching}
                       aria-label={f.label}
                     />
                   </div>
@@ -307,6 +330,11 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
               {test.isPending ? <Loader2 className="animate-spin" /> : <Zap />}
               Test
             </Button>
+            {isCustom && (
+              <Button size="sm" variant="outline" onClick={() => setComboOpen(true)}>
+                Combo
+              </Button>
+            )}
             {p.kind === 'web' && (
               <>
                 <Button size="sm" variant="outline" disabled={connect.isPending} onClick={() => connect.mutate()}>
@@ -348,7 +376,121 @@ function ProviderRow({ p, index, count, onMove }: { p: ProviderSummary; index: n
         </div>
       </CollapsibleContent>
       {p.kind === 'web' && <SiteConfigDialog provider={p} open={siteOpen} onOpenChange={setSiteOpen} />}
+      {isCustom && <ComboDialog p={p} open={comboOpen} onOpenChange={setComboOpen} />}
     </Collapsible>
+  )
+}
+
+function ComboDialog({ p, open, onOpenChange }: { p: ProviderSummary; open: boolean; onOpenChange: (o: boolean) => void }): React.JSX.Element {
+  const qc = useQueryClient()
+  const models = useProviderModels(p.id, open)
+  const combos = providerCombos(p.config)
+  const [name, setName] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const save = useMutation({
+    mutationFn: (next: ProviderCombo[]) => api.patch(`/api/providers/${p.id}`, { config: { combos: next } }),
+    onSuccess: (_data, next) => {
+      void qc.invalidateQueries({ queryKey: keys.providers })
+      void qc.invalidateQueries({ queryKey: keys.models })
+      void qc.invalidateQueries({ queryKey: keys.providerModels(p.id) })
+      setName('')
+      setPicked([])
+      setError('')
+      toast.success(next.length < combos.length ? 'Combo removed' : 'Combo saved')
+    },
+    onError: (e) => toast.error(e.message)
+  })
+
+  useEffect(() => {
+    if (!open) return
+    setName('')
+    setPicked([])
+    setError('')
+  }, [open])
+
+  const live = models.data ?? []
+  const ids = [...live.map((m) => m.id)]
+  for (const id of picked) if (!ids.includes(id)) ids.push(id)
+
+  function submit(): void {
+    const trimmed = name.split('::').join('').trim()
+    if (!trimmed) return setError('Name is required')
+    if (trimmed === AUTO_MODEL) return setError('That name is reserved')
+    if (live.some((m) => m.id === trimmed)) return setError('That name is already a model')
+    if (picked.length < 2) return setError('Pick at least two models')
+    save.mutate([...combos.filter((c) => c.name !== trimmed), { name: trimmed, models: picked }])
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Combo</DialogTitle>
+          <DialogDescription>One name for several models of {p.name}. A request to that name tries only the models you check, in the order you checked them.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label>Name</Label>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="fast" />
+          </div>
+          <div className="flex items-center justify-between">
+            <Label className="text-xs">Models</Label>
+            <RefreshModelsButton id={p.id} spinning={models.isFetching} />
+          </div>
+          <div className="grid max-h-64 gap-1 overflow-y-auto rounded-md border p-2">
+            {models.isPending && <p className="text-sm text-muted-foreground">Loading models…</p>}
+            {models.isError && <p className="text-sm text-destructive">{models.error.message}</p>}
+            {!models.isPending && ids.length === 0 && <p className="text-sm text-muted-foreground">This API returned no models.</p>}
+            {ids.map((id) => (
+              <label key={id} className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  checked={picked.includes(id)}
+                  onChange={(e) => setPicked((cur) => (e.target.checked ? [...cur, id] : cur.filter((x) => x !== id)))}
+                />
+                <span className="truncate font-mono text-xs">{live.find((m) => m.id === id)?.name ?? id}</span>
+              </label>
+            ))}
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          {combos.length > 0 && (
+            <div className="grid gap-1">
+              <Label className="text-xs">Saved</Label>
+              {combos.map((c) => (
+                <div key={c.name} className="flex items-center justify-between gap-2 text-sm">
+                  <button
+                    type="button"
+                    className="truncate text-left hover:underline"
+                    onClick={() => {
+                      setName(c.name)
+                      setPicked(c.models)
+                      setError('')
+                    }}
+                  >
+                    {c.name}
+                    <span className="ml-2 font-normal text-muted-foreground">{c.models.join(', ')}</span>
+                  </button>
+                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Remove ${c.name}`} disabled={save.isPending} onClick={() => save.mutate(combos.filter((x) => x.name !== c.name))}>
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button disabled={save.isPending || models.isPending} onClick={submit}>
+            {save.isPending && <Loader2 className="animate-spin" />}
+            OK
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

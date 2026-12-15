@@ -64,6 +64,25 @@ describe('custom OpenAI-compatible APIs in the registry', () => {
     expect(registry.removeCustom(p.id)).toBe(false)
   })
 
+  it('publishes the API name and keeps a second copy distinct', () => {
+    core = testCore()
+    const a = core.registry.createCustom({ name: 'My::API', baseUrl: 'https://a.example/v1' })
+    const b = core.registry.createCustom({ name: ' Groq ', baseUrl: 'https://b.example/v1' })
+    const c = core.registry.createCustom({ name: 'Groq', baseUrl: 'https://c.example/v1' })
+    expect(core.registry.publicKey(a.id)).toBe('MyAPI')
+    expect(core.registry.publicKey('openrouter')).toBe('openrouter')
+    const shadow = core.registry.createCustom({ name: 'openrouter', baseUrl: 'https://d.example/v1' })
+    expect(core.registry.publicKey(shadow.id)).toBe('openrouter 2')
+    expect(core.registry.resolve('openrouter')?.id).toBe('openrouter')
+    const [first, second] = [b.id, c.id].sort()
+    expect(core.registry.publicKey(first)).toBe('Groq')
+    expect(core.registry.publicKey(second)).toBe('Groq 2')
+    expect(core.registry.resolve('Groq')?.id).toBe(first)
+    expect(core.registry.resolve('Groq 2')?.id).toBe(second)
+    expect(core.registry.resolve(a.id)?.id).toBe(a.id)
+    expect(core.registry.resolve('missing')).toBeUndefined()
+  })
+
   it('refuses to remove built-in providers and validates input', () => {
     core = testCore()
     expect(core.registry.removeCustom('openrouter')).toBe(false)
@@ -85,6 +104,7 @@ describe('custom OpenAI-compatible APIs in the registry', () => {
 describe('custom API chat over HTTP', () => {
   let core: TestCore
   let server: Server | undefined
+  let modelHits = 0
   afterEach(async () => {
     await core?.cleanup()
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
@@ -97,6 +117,7 @@ describe('custom API chat over HTTP', () => {
       req.on('data', (d) => (raw += d))
       req.on('end', () => {
         if (req.url === '/v1/models') {
+          modelHits++
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ data: [{ id: 'first-model' }, { id: 'second-model' }] }))
           return
@@ -118,6 +139,19 @@ describe('custom API chat over HTTP', () => {
     for await (const d of it) out.push(d)
     return out
   }
+
+  it('asks /models again when fresh, and uses the cache otherwise', async () => {
+    const base = await start(() => ({ status: 200, body: sse('ok') }))
+    core = testCore()
+    const p = core.registry.createCustom({ name: 'Local', baseUrl: base })
+    modelHits = 0
+    await p.models()
+    await p.models()
+    expect(modelHits).toBe(1)
+    const again = await p.models({ fresh: true })
+    expect(modelHits).toBe(2)
+    expect(again.map((m) => m.id)).toEqual(['first-model', 'second-model'])
+  })
 
   it('retries once without stream_options when the endpoint answers 400', async () => {
     const bodies: Record<string, unknown>[] = []

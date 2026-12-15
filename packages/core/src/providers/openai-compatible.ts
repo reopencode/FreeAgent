@@ -175,12 +175,12 @@ export class OpenAICompatibleProvider implements Provider {
     return { state: 'ready' }
   }
 
-  async models(): Promise<ModelInfo[]> {
+  async models(opts?: { fresh?: boolean }): Promise<ModelInfo[]> {
     const baseUrl = this.cfg.baseUrl()
     const fallbackIds = this.fallbackModels()
     const fallback = fallbackIds.map((m) => ({ id: m, name: m, tags: inferTags(m) }))
     if (!baseUrl) return fallback
-    if (this.modelCache && this.modelCache.baseUrl === baseUrl && Date.now() - this.modelCache.at < 60 * 60 * 1000) return this.modelCache.models
+    if (!opts?.fresh && this.modelCache && this.modelCache.baseUrl === baseUrl && Date.now() - this.modelCache.at < 60 * 60 * 1000) return this.modelCache.models
     try {
       const res = await fetch(`${baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(10_000) })
       if (!res.ok) return fallback

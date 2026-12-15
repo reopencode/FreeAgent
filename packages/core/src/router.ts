@@ -2,7 +2,7 @@ import { agentRequestForProvider } from './agent/minimal-context'
 import type { ProviderRegistry } from './providers/registry'
 import type { Store } from './store'
 import { applyTextDelta } from './util'
-import { AUTO_MODEL, ProviderError, type CapabilityTag, type ChatMessage, type Delta, type ModelInfo, type Provider, type ToolSpec } from './types'
+import { AUTO_MODEL, providerCombos, ProviderError, type CapabilityTag, type ChatMessage, type Delta, type ModelInfo, type Provider, type ToolSpec } from './types'
 
 export type RouterEvent =
   | Delta
@@ -10,7 +10,7 @@ export type RouterEvent =
   | { type: 'fallback'; providerId: string; model?: string; error: string }
 
 export interface RouteRequest {
-  /** `auto`, `auto-*`, a provider id, `providerId::model`, or `providerId::@auto`. */
+  /** `auto`, `auto-*`, a provider id or custom API name, `provider::model`, `provider::combo`, or `provider::@auto`. */
   target: string
   tools?: ToolSpec[]
   signal?: AbortSignal
@@ -132,13 +132,18 @@ export class Router {
     const out: Candidate[] = []
     const exclude = new Set(req.exclude ?? [])
     if (parsed.providerId) {
-      const p = this.registry.get(parsed.providerId)
+      const p = this.registry.resolve(parsed.providerId)
       if (!p) throw new NoProviderError(`Unknown provider "${parsed.providerId}"`)
       if ((req.images || req.audio) && (p.kind !== 'api' || p.id === 'mock')) {
         throw new NoProviderError(`${p.name} cannot take ${req.audio ? 'audio' : 'images'}. Pick an API provider.`)
       }
       const fallback = this.store.getSettings().fallbackOnExplicit && p.kind !== 'app'
-      if (parsed.modelAuto) {
+      const combo = parsed.model ? providerCombos(this.store.getProviderSettings(p.id)?.config).find((c) => c.name === parsed.model) : undefined
+      if (combo) {
+        const ids = combo.models.filter((id) => !this.coolingDown(`${p.id}::${id}`))
+        for (const id of ids) out.push({ provider: p, model: id })
+        if (!ids.length && !this.coolingDown(p.id) && !fallback) throw new NoProviderError(`${p.name} combo "${combo.name}" has no usable models.`)
+      } else if (parsed.modelAuto) {
         if (p.kind !== 'api') throw new NoProviderError(`${p.name} has no Auto model list. Pick a model.`)
         const ids = await this.autoModelIds(p, req)
         for (const id of ids) out.push({ provider: p, model: id })

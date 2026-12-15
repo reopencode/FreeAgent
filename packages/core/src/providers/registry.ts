@@ -230,6 +230,54 @@ export class ProviderRegistry {
     return this.providers.get(providerId)
   }
 
+  /**
+   * Id shown before `::` in the model list. Built-ins keep their id.
+   * A custom API uses its saved name. A second API with that name gets `Name 2`.
+   */
+  publicKey(providerId: string): string {
+    return this.publicKeys().get(providerId) ?? providerId
+  }
+
+  /** Provider for an id or for the name `publicKey` shows. */
+  resolve(token: string): Provider | undefined {
+    const direct = this.get(token)
+    if (direct) return direct
+    for (const [id, key] of this.publicKeys()) {
+      if (key === token) return this.get(id)
+    }
+    return undefined
+  }
+
+  private customBaseName(providerId: string): string {
+    const raw = str(this.store.getProviderSettings(providerId)?.config.name)?.split('::').join('').trim()
+    return raw || providerId
+  }
+
+  private publicKeys(): Map<string, string> {
+    const taken = new Set(this.list().map((p) => p.id))
+    const out = new Map<string, string>()
+    const ids = this.list()
+      .filter((p) => isCustomProviderId(p.id))
+      .map((p) => p.id)
+      .sort()
+    for (const id of ids) {
+      const base = this.customBaseName(id)
+      if (base === id) {
+        out.set(id, id)
+        continue
+      }
+      let key = base
+      let n = 2
+      while (taken.has(key)) {
+        key = `${base} ${n}`
+        n++
+      }
+      taken.add(key)
+      out.set(id, key)
+    }
+    return out
+  }
+
   list(): Provider[] {
     return [...this.providers.values()]
   }
@@ -280,8 +328,8 @@ export class ProviderRegistry {
     return all.sort((a, b) => a.priority - b.priority)
   }
 
-  async modelsFor(providerId: string): Promise<ModelInfo[]> {
-    return (await this.get(providerId)?.models()) ?? []
+  async modelsFor(providerId: string, fresh = false): Promise<ModelInfo[]> {
+    return (await this.get(providerId)?.models(fresh ? { fresh: true } : undefined)) ?? []
   }
 
   /** Tells every provider that keeps per-run state to release it. Never throws. */

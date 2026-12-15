@@ -55,6 +55,26 @@ describe('Router', () => {
     expect(b.calls).toBe(0)
   })
 
+  it('tries only the models in a combo, in saved order', async () => {
+    core = testCore()
+    const p = addFake(
+      core,
+      new FakeProvider('custom_groq', {
+        failModels: { a: 'rate_limit' },
+        models: [
+          { id: 'a', listed: true },
+          { id: 'b', listed: true },
+          { id: 'c', listed: true }
+        ]
+      }),
+      10
+    )
+    core.store.updateProviderSettings(p.id, { config: { name: 'Groq', combos: [{ name: 'fast', models: ['a', 'c'] }] } })
+    const events = await collect(core.router.chat([{ role: 'user', content: 'hi' }], { target: 'Groq::fast' }))
+    expect(p.calledModels).toEqual(['a', 'c'])
+    expect(text(events)).toBe('hello from custom_groq')
+  })
+
   it('respects an explicit provider and only falls back when allowed', async () => {
     core = testCore()
     addFake(core, new FakeProvider('a', { fail: 'server' }), 10)

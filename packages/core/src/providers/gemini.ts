@@ -99,8 +99,8 @@ export class GeminiProvider implements Provider {
     return this.apiKey() ? { state: 'ready' } : { state: 'needs_setup', message: 'Add a Google AI Studio API key in Customize.' }
   }
 
-  async models(): Promise<ModelInfo[]> {
-    if (this.modelCache && Date.now() - this.modelCache.at < 60 * 60 * 1000) return this.modelCache.models
+  async models(opts?: { fresh?: boolean }): Promise<ModelInfo[]> {
+    if (!opts?.fresh && this.modelCache && Date.now() - this.modelCache.at < 60 * 60 * 1000) return this.modelCache.models
     const fallback = FALLBACK_MODELS.map((m) => ({ id: m, name: m, tags: inferTags(m) }))
     const key = this.apiKey()
     if (!key) return fallback

@@ -61,6 +61,34 @@ describe('GET /v1/models', () => {
     expect(ids).toContain('openrouter::@auto')
     expect(ids).not.toContain('site::@auto')
   })
+
+  it('uses the custom API name for its models and combos', async () => {
+    core = testCore()
+    const p = addFake(core, new FakeProvider('custom_groq', { models: [{ id: 'llama' }] }), 10)
+    core.store.updateProviderSettings(p.id, { config: { name: 'Groq', combos: [{ name: 'fast', models: ['llama', 'mixtral'] }] } })
+    const app = createApp(core, { host: '127.0.0.1', port: 0, dataDir: core.registry.dataDir, token: 'tok', version: 'test' }, new Scheduler(core))
+    const res = await app.request('/v1/models', { headers: { authorization: 'Bearer tok' } })
+    expect(res.status).toBe(200)
+    const data = ((await res.json()) as { data: { id: string; owned_by: string }[] }).data
+    const ids = data.map((m) => m.id)
+    expect(ids).toContain('Groq::@auto')
+    expect(ids).toContain('Groq::llama')
+    expect(ids).toContain('Groq::fast')
+    expect(ids.some((id) => id.startsWith('custom_'))).toBe(false)
+    expect(data.find((m) => m.id === 'Groq::fast')?.owned_by).toBe('Groq')
+
+    const local = await app.request('/api/models', { headers: { authorization: 'Bearer tok' } })
+    const models = ((await local.json()) as { models: { providerId: string; id: string; name: string; tags: string[] }[] }).models
+    expect(models).toContainEqual({ providerId: p.id, id: 'fast', name: 'fast', tags: ['general'] })
+
+    const chat = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'Groq::llama', messages: [{ role: 'user', content: 'hi' }] })
+    })
+    expect(chat.status).toBe(200)
+    expect(((await chat.json()) as { model: string }).model).toBe('Groq::llama')
+  })
 })
 
 describe('OpenAI gateway translation', () => {

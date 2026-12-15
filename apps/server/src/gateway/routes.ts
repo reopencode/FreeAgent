@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import { AUTO_MODEL, AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, type Core, type ToolCall } from '@freeagent/core'
+import { AUTO_MODEL, AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, providerCombos, type Core, type ToolCall } from '@freeagent/core'
 import { estimateTokens, fromAnthropic, messageResponse, targetForModel, type AnthropicRequest } from './anthropic'
 import { chunk, completionResponse, fromOpenAI, type OpenAIRequest } from './openai'
 
@@ -15,7 +15,8 @@ const errMsg = (err: unknown): string => (err instanceof Error ? err.message : S
 /** OpenAI- and Anthropic-compatible endpoints backed by the provider router. */
 export function gatewayRoutes(core: Core): Hono {
   const app = new Hono()
-  const known = (t: string): boolean => AUTO_TARGETS.includes(t) || !!core.registry.get(parseTarget(t).providerId ?? '')
+  const known = (t: string): boolean => AUTO_TARGETS.includes(t) || !!core.registry.resolve(parseTarget(t).providerId ?? '')
+  const shownModel = (providerId: string, model?: string): string => `${core.registry.publicKey(providerId)}::${model ?? 'default'}`
 
   app.get('/models', async (c) => {
     const data: { id: string; object: string; owned_by: string; created: number }[] = AUTO_TARGETS.map((t) => ({ id: t, object: 'model', owned_by: 'freeagent', created: 0 }))
@@ -23,8 +24,10 @@ export function gatewayRoutes(core: Core): Hono {
       if (!core.registry.enabled(p.id) || p.id === 'mock') continue
       const st = await p.status().catch(() => ({ state: 'error' }))
       if (st.state !== 'ready') continue
-      if (p.kind === 'api') data.push({ id: `${p.id}::${AUTO_MODEL}`, object: 'model', owned_by: p.id, created: 0 })
-      for (const m of await p.models().catch(() => [])) data.push({ id: `${p.id}::${m.id}`, object: 'model', owned_by: p.id, created: 0 })
+      const key = core.registry.publicKey(p.id)
+      if (p.kind === 'api') data.push({ id: `${key}::${AUTO_MODEL}`, object: 'model', owned_by: key, created: 0 })
+      for (const combo of providerCombos(core.store.getProviderSettings(p.id)?.config)) data.push({ id: `${key}::${combo.name}`, object: 'model', owned_by: key, created: 0 })
+      for (const m of await p.models().catch(() => [])) data.push({ id: `${key}::${m.id}`, object: 'model', owned_by: key, created: 0 })
     }
     return c.json({ object: 'list', data })
   })
@@ -40,7 +43,7 @@ export function gatewayRoutes(core: Core): Hono {
     if (!body.stream) {
       try {
         const r = await core.router.complete(messages, req)
-        return c.json(completionResponse({ id: reqId, model: `${r.providerId}::${r.model ?? 'default'}`, text: r.text, toolCalls: r.toolCalls }))
+        return c.json(completionResponse({ id: reqId, model: shownModel(r.providerId ?? '', r.model), text: r.text, toolCalls: r.toolCalls }))
       } catch (err) {
         return c.json({ error: { message: errMsg(err), type: 'provider_error' } }, errorStatus(err) as 500)
       }
@@ -57,7 +60,7 @@ export function gatewayRoutes(core: Core): Hono {
       try {
         for await (const ev of core.router.chat(messages, req)) {
           if (ev.type === 'route') {
-            model = `${ev.providerId}::${ev.model ?? 'default'}`
+            model = shownModel(ev.providerId, ev.model)
             if (!started) await stream.writeSSE({ data: chunk(reqId, model, { role: 'assistant', content: '' }) })
             started = true
           } else if (ev.type === 'text') await writeText(out.next(ev))

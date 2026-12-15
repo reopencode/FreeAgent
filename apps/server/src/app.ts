@@ -10,6 +10,7 @@ import {
   claudeDesktopConfigPath,
   claudeDesktopLinked,
   isCustomProviderId,
+  providerCombos,
   parseHttpProxy,
   loadSiteConfig,
   siteOverridePath,
@@ -393,6 +394,7 @@ export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler): 
     await Promise.all(
       registry.list().map(async (p) => {
         if (!registry.enabled(p.id)) return
+        for (const combo of providerCombos(store.getProviderSettings(p.id)?.config)) out.push({ providerId: p.id, id: combo.name, name: combo.name, tags: ['general'] })
         for (const m of await p.models().catch(() => [])) out.push({ providerId: p.id, id: m.id, name: m.name, tags: m.tags })
       })
     )
@@ -455,7 +457,7 @@ export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler): 
     }
   })
 
-  app.get('/api/providers/:id/models', async (c) => c.json(await registry.modelsFor(c.req.param('id'))))
+  app.get('/api/providers/:id/models', async (c) => c.json(await registry.modelsFor(c.req.param('id'), c.req.query('fresh') === '1')))
 
   app.post('/api/providers/:id/connect', (c) => {
     const web = registry.web(c.req.param('id'))

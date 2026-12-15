@@ -66,6 +66,29 @@ export type CapabilityTag = 'code' | 'long-context' | 'vision' | 'fast' | 'reaso
 /** Model-picker sentinel. Not a model id and never sent to an API. */
 export const AUTO_MODEL = '@auto'
 
+/** One name that stands for several models of a single provider. */
+export interface ProviderCombo {
+  name: string
+  models: string[]
+}
+
+/** Combos stored on a provider config. Drops a group with no name or fewer than two models. */
+export function providerCombos(config: Record<string, unknown> | undefined): ProviderCombo[] {
+  const raw = config?.combos
+  if (!Array.isArray(raw)) return []
+  const out: ProviderCombo[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { name?: unknown; models?: unknown }
+    const name = typeof rec.name === 'string' ? rec.name.split('::').join('').trim() : ''
+    if (!name || name === AUTO_MODEL) continue
+    const models = Array.isArray(rec.models) ? rec.models.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map((m) => m.trim()) : []
+    if (models.length < 2) continue
+    out.push({ name, models })
+  }
+  return out
+}
+
 export interface ModelInfo {
   id: string
   name: string
@@ -91,7 +114,8 @@ export interface Provider {
   /** Native tool calling. Web providers emulate tools through text instead. */
   supportsTools: boolean
   tags: CapabilityTag[]
-  models(): Promise<ModelInfo[]>
+  /** `fresh` skips the one-hour model list cache. */
+  models(opts?: { fresh?: boolean }): Promise<ModelInfo[]>
   defaultModel(): Promise<string | undefined>
   chat(messages: ChatMessage[], opts: ChatOptions): AsyncIterable<Delta>
   /** Releases anything kept open for `sessionId` (see `ChatOptions.sessionId`). */
