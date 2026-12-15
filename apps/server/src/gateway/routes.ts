@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import { AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, type Core, type ToolCall } from '@freeagent/core'
+import { AUTO_MODEL, AUTO_TARGETS, NoProviderError, ProviderError, appendOnlyText, id, parseTarget, type Core, type ToolCall } from '@freeagent/core'
 import { estimateTokens, fromAnthropic, messageResponse, targetForModel, type AnthropicRequest } from './anthropic'
 import { chunk, completionResponse, fromOpenAI, type OpenAIRequest } from './openai'
 
@@ -23,6 +23,7 @@ export function gatewayRoutes(core: Core): Hono {
       if (!core.registry.enabled(p.id) || p.id === 'mock') continue
       const st = await p.status().catch(() => ({ state: 'error' }))
       if (st.state !== 'ready') continue
+      if (p.kind === 'api') data.push({ id: `${p.id}::${AUTO_MODEL}`, object: 'model', owned_by: p.id, created: 0 })
       for (const m of await p.models().catch(() => [])) data.push({ id: `${p.id}::${m.id}`, object: 'model', owned_by: p.id, created: 0 })
     }
     return c.json({ object: 'list', data })

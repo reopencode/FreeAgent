@@ -113,7 +113,7 @@ export class GeminiProvider implements Provider {
         .map((m) => {
           const modelId = m.name.replace(/^models\//, '')
           const media = /image|tts|lyria|music|audio/.test(modelId)
-          return { id: modelId, name: m.displayName ?? modelId, contextLength: m.inputTokenLimit, tags: inferTags(modelId, { contextLength: m.inputTokenLimit, media }) }
+          return { id: modelId, name: m.displayName ?? modelId, contextLength: m.inputTokenLimit, tags: inferTags(modelId, { contextLength: m.inputTokenLimit, media }), listed: true }
         })
       this.modelCache = { at: Date.now(), models: models.length ? models : fallback }
       return this.modelCache.models

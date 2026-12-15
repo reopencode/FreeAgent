@@ -203,7 +203,8 @@ export class OpenAICompatibleProvider implements Provider {
           id: m.id,
           name: m.name ?? m.id,
           contextLength: m.context_length,
-          tags: inferTags(m.id, { contextLength: m.context_length, vision: m.architecture?.input_modalities?.includes('image') })
+          tags: inferTags(m.id, { contextLength: m.context_length, vision: m.architecture?.input_modalities?.includes('image') }),
+          listed: true
         }))
       const models = list.length ? list : fallback
       this.modelCache = { at: Date.now(), baseUrl, models }

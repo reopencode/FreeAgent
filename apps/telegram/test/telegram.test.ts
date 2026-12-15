@@ -325,6 +325,7 @@ describe('bot', () => {
     expect(String(edit?.payload.text)).toBe('Current target: auto\nChoose a model for Gemini:')
     const rows = (edit?.payload.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard
     expect(rows.flat().map((b) => [b.text, b.callback_data])).toEqual([
+      ['Auto', 'ta:gemini-api'],
       ['Default model', 'td:gemini-api'],
       ['Flash', 'mm:gemini-api:0'],
       ['Pro', 'mm:gemini-api:1'],
@@ -337,6 +338,26 @@ describe('bot', () => {
     expect(String(chosen?.payload.text)).toContain('Current target: gemini-api::gemini-2.5-pro')
     const chosenRows = (chosen?.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard.flat().map((b) => b.text)
     expect(chosenRows).toContain('✓ Pro')
+  })
+
+  it('sets Auto on an API from the model page', async () => {
+    const set: string[] = []
+    const h = harness([5], {
+      setTarget: async (_id, t) => void set.push(t),
+      listProviders: async () => [provider('gemini-api', 'Gemini', 'ready')],
+      listModels: async () => [
+        { id: 'gemini-2.5-flash', name: 'Flash' },
+        { id: 'gemini-2.5-pro', name: 'Pro' }
+      ]
+    })
+    await h.press('t:gemini-api')
+    await h.press('ta:gemini-api')
+    expect(set).toEqual(['gemini-api::@auto'])
+    expect(h.links.get(5)).toEqual({ chatId: 'chat_1', target: 'gemini-api::@auto' })
+    const rows = (h.calls.filter((c) => c.method === 'editMessageText').at(-1)?.payload.reply_markup as { inline_keyboard: { text: string }[][] }).inline_keyboard
+      .flat()
+      .map((b) => b.text)
+    expect(rows).toContain('✓ Auto')
   })
 
   it('sets the provider default from the model page and can go back', async () => {

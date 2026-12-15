@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCore, type Core } from '../src/core'
-import { ProviderError, type ChatMessage, type ChatOptions, type Delta, type Provider, type ProviderErrorKind } from '../src/types'
+import { ProviderError, type CapabilityTag, type ChatMessage, type ChatOptions, type Delta, type ModelInfo, type Provider, type ProviderErrorKind } from '../src/types'
 
 export interface TestCore extends Core {
   cleanup(): Promise<void>
@@ -25,18 +25,29 @@ export function testCore(keep: string[] = []): TestCore {
 }
 
 export class FakeProvider implements Provider {
-  readonly kind = 'api' as const
+  readonly kind: Provider['kind']
   readonly description = 'test'
   readonly supportsTools = true
   readonly tags = ['general' as const]
   calls = 0
+  calledModels: string[] = []
   lastMessages: ChatMessage[] = []
   lastTools: ChatOptions['tools']
 
   constructor(
     readonly id: string,
-    private readonly behavior: { reply?: string; fail?: ProviderErrorKind; failAfterText?: boolean }
-  ) {}
+    private readonly behavior: {
+      reply?: string
+      fail?: ProviderErrorKind
+      failAfterText?: boolean
+      kind?: Provider['kind']
+      models?: { id: string; tags?: CapabilityTag[]; listed?: boolean }[]
+      /** Per-model failure. Falls back to `fail` when the model is absent. */
+      failModels?: Partial<Record<string, ProviderErrorKind>>
+    } = {}
+  ) {
+    this.kind = behavior.kind ?? 'api'
+  }
 
   get name(): string {
     return this.id
@@ -44,19 +55,22 @@ export class FakeProvider implements Provider {
   async status() {
     return { state: 'ready' as const }
   }
-  async models() {
-    return [{ id: 'm', name: 'm', tags: ['general' as const] }]
+  async models(): Promise<ModelInfo[]> {
+    const list = this.behavior.models ?? [{ id: 'm', tags: ['general' as const] }]
+    return list.map((m) => ({ id: m.id, name: m.id, tags: m.tags ?? ['general'], ...(m.listed ? { listed: true } : {}) }))
   }
   async defaultModel() {
-    return 'm'
+    return this.behavior.models?.[0]?.id ?? 'm'
   }
   async *chat(messages: ChatMessage[], opts: ChatOptions): AsyncIterable<Delta> {
     this.calls++
+    this.calledModels.push(opts.model ?? '')
     this.lastMessages = messages
     this.lastTools = opts.tools
-    if (this.behavior.fail && !this.behavior.failAfterText) throw new ProviderError(this.id, this.behavior.fail, `${this.id} failed`)
+    const fail = this.behavior.failModels?.[opts.model ?? ''] ?? this.behavior.fail
+    if (fail && !this.behavior.failAfterText) throw new ProviderError(this.id, fail, `${this.id} failed`)
     yield { type: 'text', text: this.behavior.reply ?? `hello from ${this.id}` }
-    if (this.behavior.fail) throw new ProviderError(this.id, this.behavior.fail, `${this.id} broke mid-reply`)
+    if (fail) throw new ProviderError(this.id, fail, `${this.id} broke mid-reply`)
   }
 }
 

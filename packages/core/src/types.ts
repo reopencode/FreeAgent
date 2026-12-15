@@ -63,11 +63,16 @@ export type ProviderKind = 'api' | 'web' | 'app'
 
 export type CapabilityTag = 'code' | 'long-context' | 'vision' | 'fast' | 'reasoning' | 'general' | 'media'
 
+/** Model-picker sentinel. Not a model id and never sent to an API. */
+export const AUTO_MODEL = '@auto'
+
 export interface ModelInfo {
   id: string
   name: string
   tags: CapabilityTag[]
   contextLength?: number
+  /** True when the provider's server returned this id. Hardcoded fallbacks omit it. */
+  listed?: boolean
 }
 
 export type ProviderState = 'ready' | 'needs_setup' | 'unavailable' | 'error'

@@ -2,7 +2,7 @@ import { agentRequestForProvider } from './agent/minimal-context'
 import type { ProviderRegistry } from './providers/registry'
 import type { Store } from './store'
 import { applyTextDelta } from './util'
-import { ProviderError, type CapabilityTag, type ChatMessage, type Delta, type Provider, type ToolSpec } from './types'
+import { AUTO_MODEL, ProviderError, type CapabilityTag, type ChatMessage, type Delta, type ModelInfo, type Provider, type ToolSpec } from './types'
 
 export type RouterEvent =
   | Delta
@@ -10,7 +10,7 @@ export type RouterEvent =
   | { type: 'fallback'; providerId: string; model?: string; error: string }
 
 export interface RouteRequest {
-  /** `auto`, `auto-code`, `auto-fast`, `auto-long`, a provider id, or `providerId::model`. */
+  /** `auto`, `auto-*`, a provider id, `providerId::model`, or `providerId::@auto`. */
   target: string
   tools?: ToolSpec[]
   signal?: AbortSignal
@@ -30,6 +30,8 @@ export interface RouteRequest {
 export interface ParsedTarget {
   providerId?: string
   model?: string
+  /** Try every usable model on `providerId`, then the next one if a call fails before any output. */
+  modelAuto?: boolean
   tag?: CapabilityTag
 }
 
@@ -49,7 +51,10 @@ export function parseTarget(target: string | undefined): ParsedTarget {
   if (t in AUTO_TAGS) return { tag: AUTO_TAGS[t] }
   const idx = t.indexOf('::')
   if (idx === -1) return { providerId: t }
-  return { providerId: t.slice(0, idx), model: t.slice(idx + 2) || undefined }
+  const providerId = t.slice(0, idx)
+  const model = t.slice(idx + 2) || undefined
+  if (model === AUTO_MODEL) return { providerId, modelAuto: true }
+  return { providerId, model }
 }
 
 const COOLDOWN_MS: Partial<Record<ProviderError['kind'], number>> = {
@@ -109,6 +114,18 @@ export class Router {
     return p.defaultModel()
   }
 
+  /** Server-listed text models for `providerId::@auto`. Media models are left out. Images prefer vision models. */
+  private async autoModelIds(p: Provider, req: RouteRequest): Promise<string[]> {
+    if (this.coolingDown(p.id)) return []
+    const models = await p.models().catch(() => [] as ModelInfo[])
+    let list = models.filter((m) => m.listed && !m.tags.includes('media') && !this.coolingDown(`${p.id}::${m.id}`))
+    if (req.images) {
+      const vision = list.filter((m) => m.tags.includes('vision'))
+      if (vision.length) list = vision
+    }
+    return list.map((m) => m.id)
+  }
+
   /** Ordered list of providers to try for a request. */
   async candidates(req: RouteRequest): Promise<Candidate[]> {
     const parsed = parseTarget(req.target)
@@ -120,9 +137,16 @@ export class Router {
       if ((req.images || req.audio) && (p.kind !== 'api' || p.id === 'mock')) {
         throw new NoProviderError(`${p.name} cannot take ${req.audio ? 'audio' : 'images'}. Pick an API provider.`)
       }
-      out.push({ provider: p, model: await this.pickModel(p, undefined, parsed.model) })
-      exclude.add(p.id)
       const fallback = this.store.getSettings().fallbackOnExplicit && p.kind !== 'app'
+      if (parsed.modelAuto) {
+        if (p.kind !== 'api') throw new NoProviderError(`${p.name} has no Auto model list. Pick a model.`)
+        const ids = await this.autoModelIds(p, req)
+        for (const id of ids) out.push({ provider: p, model: id })
+        if (!ids.length && !this.coolingDown(p.id) && !fallback) throw new NoProviderError(`${p.name} returned no usable models.`)
+      } else {
+        out.push({ provider: p, model: await this.pickModel(p, undefined, parsed.model) })
+      }
+      exclude.add(p.id)
       if (!fallback) return out
     }
 
@@ -159,11 +183,17 @@ export class Router {
     return [...this.cooling.entries()].filter(([, c]) => Date.now() < c.until).map(([k, c]) => `${k}: ${c.reason}`)
   }
 
-  private cool(providerId: string, model: string | undefined, err: ProviderError, isDefault: boolean): void {
-    const ms = COOLDOWN_MS[err.kind]
+  private cool(providerId: string, model: string | undefined, err: ProviderError, isDefault: boolean, rotate = false): void {
+    // bad_request only cools a model while Auto is walking that provider's list. A single chosen model keeps the old behavior.
+    const ms = err.kind === 'bad_request' ? (rotate ? 5 * 60_000 : undefined) : COOLDOWN_MS[err.kind]
     if (!ms) return
-    // A rate limit on one model of a multi-model API should not bench the whole provider.
-    const modelScoped = !isDefault && model && (err.kind === 'rate_limit' || err.kind === 'unavailable' || err.kind === 'server')
+    const perModel =
+      err.kind === 'rate_limit' ||
+      err.kind === 'unavailable' ||
+      err.kind === 'server' ||
+      (rotate && (err.kind === 'timeout' || err.kind === 'bad_request'))
+    // A failure on one model of a multi-model API should not bench the whole provider. Auth still does: the key is bad for every model.
+    const modelScoped = !isDefault && !!model && perModel
     this.cooling.set(modelScoped ? `${providerId}::${model}` : providerId, { until: Date.now() + ms, reason: err.message })
   }
 
@@ -182,7 +212,7 @@ export class Router {
     let lastError: unknown
     for (let attempt = 0; attempt < list.length; attempt++) {
       const { provider, model } = list[attempt]
-      if (attempt > 0 && this.coolingDown(provider.id)) continue
+      if (attempt > 0 && (this.coolingDown(provider.id) || (model !== undefined && this.coolingDown(`${provider.id}::${model}`)))) continue
       yield { type: 'route', providerId: provider.id, model, attempt }
       let produced = false
       let usage = { inputTokens: 0, outputTokens: 0 }
@@ -211,7 +241,8 @@ export class Router {
         const perr = err instanceof ProviderError ? err : new ProviderError(provider.id, 'server', err instanceof Error ? err.message : String(err))
         if (perr.kind === 'aborted' || req.signal?.aborted) throw perr
         this.store.recordUsage(provider.id, { ok: false })
-        this.cool(provider.id, model, perr, model === (await provider.defaultModel()))
+        const rotating = list.filter((c) => c.provider.id === provider.id).length > 1
+        this.cool(provider.id, model, perr, rotating ? false : model === (await provider.defaultModel()), rotating)
         lastError = perr
         if (produced || !perr.retryable || attempt === list.length - 1) throw perr
         yield { type: 'fallback', providerId: provider.id, model, error: perr.message }

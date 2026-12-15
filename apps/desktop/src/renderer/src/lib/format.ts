@@ -1,4 +1,5 @@
 import type { ProviderSummary } from '@core/api-types'
+import { AUTO_MODEL } from '@core/types'
 
 export function timeAgo(ts: number | null | undefined): string {
   if (!ts) return 'never'
@@ -29,6 +30,7 @@ export function targetLabel(target: string, providers?: ProviderSummary[]): stri
   const [pid, model] = target.split('::')
   const p = providers?.find((x) => x.id === pid)
   const name = p?.name ?? pid
+  if (model === AUTO_MODEL) return `${name} · Auto`
   return model && model !== 'default' ? `${name} · ${model}` : name
 }
 

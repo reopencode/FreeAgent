@@ -23,7 +23,7 @@ function StatusDot({ state }: { state: ProviderSummary['status']['state'] }): Re
   )
 }
 
-/** Picks Auto (with a capability hint), a provider, and for APIs optionally a specific model. */
+/** Picks Auto (with a capability hint), a provider, and for APIs Auto or a specific model. */
 export function TargetPicker({ value, onChange, compact }: { value: string; onChange: (v: string) => void; compact?: boolean }): React.JSX.Element {
   const providers = useProviders()
   const models = useModels()
@@ -86,10 +86,11 @@ export function TargetPicker({ value, onChange, compact }: { value: string; onCh
           {webModelLabel}
         </span>
       )}
-      {!isAuto && selected?.kind === 'api' && providerModels.length > 1 && (
+      {!isAuto && selected?.kind === 'api' && selected.id !== 'mock' && (
         <ModelCombobox
           models={providerModels}
           value={modelPart ?? ''}
+          allowAuto
           allowEmpty
           emptyLabel="Default model"
           placeholder="Default model"

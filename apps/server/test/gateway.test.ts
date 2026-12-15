@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { addFake, FakeProvider, testCore, type TestCore } from '../../../packages/core/test/helpers'
+import { createApp } from '../src/app'
 import { fromAnthropic, messageResponse, targetForModel } from '../src/gateway/anthropic'
 import { completionResponse, fromOpenAI } from '../src/gateway/openai'
+import { Scheduler } from '../src/scheduler'
 
 describe('Anthropic gateway translation', () => {
   it('converts tool_use and tool_result blocks into the internal format', () => {
@@ -39,6 +42,24 @@ describe('Anthropic gateway translation', () => {
     expect(targetForModel('claude-sonnet-4-5', known)).toBe('auto-code')
     expect(targetForModel('openrouter', known)).toBe('openrouter')
     expect(targetForModel(undefined, known)).toBe('auto')
+  })
+})
+
+describe('GET /v1/models', () => {
+  let core: TestCore
+  afterEach(async () => core?.cleanup())
+
+  it('lists model Auto for each ready API provider', async () => {
+    core = testCore()
+    addFake(core, new FakeProvider('openrouter'), 10)
+    addFake(core, new FakeProvider('site', { kind: 'web' }), 20)
+    const app = createApp(core, { host: '127.0.0.1', port: 0, dataDir: core.registry.dataDir, token: 'tok', version: 'test' }, new Scheduler(core))
+    const res = await app.request('/v1/models', { headers: { authorization: 'Bearer tok' } })
+    expect(res.status).toBe(200)
+    const ids = ((await res.json()) as { data: { id: string }[] }).data.map((m) => m.id)
+    expect(ids).toContain('auto')
+    expect(ids).toContain('openrouter::@auto')
+    expect(ids).not.toContain('site::@auto')
   })
 })
 

@@ -9,6 +9,9 @@ const EDIT_INTERVAL_MS = 1000
 const TARGET_PATTERN = /^[\w.:/@+-]{1,200}$/
 const TARGET_CALLBACK = 't:'
 const DEFAULT_MODEL_CALLBACK = 'td:'
+/** Same sentinel as `AUTO_MODEL` in @freeagent/core. Not sent to the provider. */
+const AUTO_MODEL = '@auto'
+const AUTO_MODEL_CALLBACK = 'ta:'
 const MODEL_PAGE_CALLBACK = 'mp:'
 const MODEL_PICK_CALLBACK = 'mm:'
 const MODEL_BACK_CALLBACK = 'tb'
@@ -124,13 +127,24 @@ export function createBot(deps: BotDeps): Bot {
     return { id, index }
   }
 
-  function modelPage(models: ModelChoice[], page: number, providerId: string, providerName: string, current: string): { text: string; keyboard: InlineKeyboard } {
+  function modelPage(
+    models: ModelChoice[],
+    page: number,
+    providerId: string,
+    providerName: string,
+    current: string,
+    showAuto: boolean
+  ): { text: string; keyboard: InlineKeyboard } {
     const pages = Math.max(1, Math.ceil(models.length / MODEL_PAGE_SIZE))
     const safe = Math.min(Math.max(0, page), pages - 1)
     const start = safe * MODEL_PAGE_SIZE
     const slice = models.slice(start, start + MODEL_PAGE_SIZE)
     const text = `Current target: ${current}\nChoose a model for ${providerName}${pages > 1 ? ` (${safe + 1}/${pages})` : ''}:`
     const keyboard = new InlineKeyboard()
+    const autoTarget = `${providerId}::${AUTO_MODEL}`
+    if (showAuto && `${AUTO_MODEL_CALLBACK}${providerId}`.length <= 64 && TARGET_PATTERN.test(autoTarget)) {
+      keyboard.text(current === autoTarget ? '✓ Auto' : 'Auto', `${AUTO_MODEL_CALLBACK}${providerId}`).row()
+    }
     keyboard.text(current === providerId ? '✓ Default model' : 'Default model', `${DEFAULT_MODEL_CALLBACK}${providerId}`).row()
     let placed = 0
     slice.forEach((m, i) => {
@@ -149,12 +163,12 @@ export function createBot(deps: BotDeps): Bot {
     return { text, keyboard }
   }
 
-  async function providerName(id: string): Promise<string> {
+  async function providerInfo(id: string): Promise<{ name: string; api: boolean }> {
     try {
-      const list = await client.listProviders()
-      return list.find((p) => p.id === id)?.name ?? id
+      const p = (await client.listProviders()).find((x) => x.id === id)
+      return { name: p?.name ?? id, api: !p || p.kind === 'api' }
     } catch {
-      return id
+      return { name: id, api: true }
     }
   }
 
@@ -164,7 +178,8 @@ export function createBot(deps: BotDeps): Bot {
       const list = models ?? (await client.listModels(providerId))
       if (list.length > 1) {
         const current = links.get(telegramChatId)?.target ?? DEFAULT_TARGET
-        const view = modelPage(list, page, providerId, await providerName(providerId), current)
+        const info = await providerInfo(providerId)
+        const view = modelPage(list, page, providerId, info.name, current, info.api)
         await ctx.editMessageText(view.text, { reply_markup: view.keyboard }).catch(() => undefined)
         return
       }
@@ -227,6 +242,24 @@ export function createBot(deps: BotDeps): Bot {
     const prompt = await targetPrompt(telegramChatId)
     const text = prompt.error ? `${prompt.text}\nCould not load the provider list: ${prompt.error}` : prompt.text
     await ctx.editMessageText(text, { reply_markup: prompt.keyboard }).catch(() => undefined)
+  })
+
+  bot.callbackQuery(new RegExp(`^${AUTO_MODEL_CALLBACK}`), async (ctx) => {
+    const providerId = ctx.callbackQuery.data.slice(AUTO_MODEL_CALLBACK.length)
+    const telegramChatId = ctx.chat?.id
+    const wanted = `${providerId}::${AUTO_MODEL}`
+    if (telegramChatId === undefined || !TARGET_PATTERN.test(providerId) || !TARGET_PATTERN.test(wanted)) {
+      await ctx.answerCallbackQuery({ text: 'That is not a valid target.' })
+      return
+    }
+    try {
+      await applyTarget(telegramChatId, wanted)
+    } catch (err) {
+      await ctx.answerCallbackQuery({ text: alertText(`Could not set the target: ${errorText(err)}`), show_alert: true })
+      return
+    }
+    await ctx.answerCallbackQuery({ text: `Target set to ${wanted}.` })
+    await editModelPage(ctx, telegramChatId, providerId, 0)
   })
 
   bot.callbackQuery(new RegExp(`^${DEFAULT_MODEL_CALLBACK}`), async (ctx) => {

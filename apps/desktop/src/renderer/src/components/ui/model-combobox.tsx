@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { AUTO_MODEL } from '@core/types'
 import { CheckIcon, ChevronDownIcon } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import { cn } from '@/lib/utils'
@@ -14,6 +15,7 @@ export function ModelCombobox({
   value,
   onChange,
   allowEmpty = false,
+  allowAuto = false,
   emptyLabel = 'Default model',
   placeholder = 'Select a model',
   loading = false,
@@ -26,6 +28,8 @@ export function ModelCombobox({
   value: string
   onChange: (id: string) => void
   allowEmpty?: boolean
+  /** API model pickers only. Selects every usable model from that provider's server. */
+  allowAuto?: boolean
   emptyLabel?: string
   placeholder?: string
   loading?: boolean
@@ -40,16 +44,17 @@ export function ModelCombobox({
 
   const options = useMemo(() => {
     const list = models.map((m) => ({ id: m.id, name: m.name || m.id }))
-    if (value && !list.some((m) => m.id === value)) list.unshift({ id: value, name: value })
+    if (value && value !== AUTO_MODEL && !list.some((m) => m.id === value)) list.unshift({ id: value, name: value })
     return list
   }, [models, value])
 
   const q = query.trim().toLowerCase()
   const matches = (id: string, name: string): boolean => !q || id.toLowerCase().includes(q) || name.toLowerCase().includes(q)
   const visible = options.filter((m) => matches(m.id, m.name))
+  const showAuto = allowAuto && matches(AUTO_MODEL, 'Auto')
   const showEmpty = allowEmpty && matches('default', emptyLabel)
   const selected = options.find((m) => m.id === value)
-  const label = value ? (selected?.name ?? value) : ''
+  const label = value === AUTO_MODEL ? 'Auto' : value ? (selected?.name ?? value) : ''
 
   const pick = (id: string): void => {
     onChange(id)
@@ -99,6 +104,11 @@ export function ModelCombobox({
           />
           <div role="listbox" aria-label={ariaLabel} className="max-h-64 overflow-y-auto">
             {loading && !options.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading models…</p>}
+            {showAuto && (
+              <Option selected={value === AUTO_MODEL} onPick={() => pick(AUTO_MODEL)}>
+                Auto
+              </Option>
+            )}
             {showEmpty && (
               <Option selected={!value} onPick={() => pick('')}>
                 {emptyLabel}
@@ -110,7 +120,7 @@ export function ModelCombobox({
                 {m.name !== m.id && <span className="truncate text-xs text-muted-foreground">{m.id}</span>}
               </Option>
             ))}
-            {!loading && !showEmpty && !visible.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">No matching models</p>}
+            {!loading && !showAuto && !showEmpty && !visible.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">No matching models</p>}
           </div>
         </Popover.Content>
       </Popover.Portal>
