@@ -138,7 +138,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showBrowser: false,
   maxAgentSteps: 12,
   minimalAgentProviders: [],
-  disabledTools: []
+  disabledTools: [],
+  httpProxy: ''
 }
 
 export class Store {

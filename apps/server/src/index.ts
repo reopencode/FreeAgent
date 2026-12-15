@@ -1,11 +1,12 @@
 import { serve } from '@hono/node-server'
-import { createCore } from '@freeagent/core'
+import { applyHttpProxy, createCore } from '@freeagent/core'
 import { createApp } from './app'
 import { loadConfig } from './config'
 import { Scheduler } from './scheduler'
 
 const cfg = loadConfig()
 const core = createCore({ dataDir: cfg.dataDir })
+applyHttpProxy(core.store.getSettings().httpProxy)
 const scheduler = new Scheduler(core)
 const app = createApp(core, cfg, scheduler)
 

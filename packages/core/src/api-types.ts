@@ -215,6 +215,8 @@ export interface AppSettings {
   minimalAgentProviders: string[]
   /** Tool names left out of Agent mode. Missing or empty means every tool is sent. */
   disabledTools: string[]
+  /** HTTP(S) proxy for provider APIs and web tools. Empty means a direct connection. */
+  httpProxy: string
 }
 
 export interface ServerInfo {

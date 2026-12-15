@@ -10,9 +10,11 @@ import {
   claudeDesktopConfigPath,
   claudeDesktopLinked,
   isCustomProviderId,
+  parseHttpProxy,
   loadSiteConfig,
   siteOverridePath,
   validateSiteConfig,
+  applyHttpProxy,
   chatToMarkdown,
   deletePlugin,
   deleteSkill,
@@ -108,7 +110,19 @@ export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler): 
   // Settings
 
   app.get('/api/settings', (c) => c.json(store.getSettings()))
-  app.patch('/api/settings', async (c) => c.json(store.updateSettings(await body<Partial<AppSettings>>(c))))
+  app.patch('/api/settings', async (c) => {
+    const patch = await body<Partial<AppSettings>>(c)
+    if (patch.httpProxy !== undefined) {
+      try {
+        patch.httpProxy = parseHttpProxy(patch.httpProxy)
+      } catch (err) {
+        return bad(c, err instanceof Error ? err.message : 'Invalid HTTP proxy')
+      }
+    }
+    const settings = store.updateSettings(patch)
+    if (patch.httpProxy !== undefined) applyHttpProxy(settings.httpProxy)
+    return c.json(settings)
+  })
 
   // Chats
 

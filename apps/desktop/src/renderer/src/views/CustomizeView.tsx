@@ -797,9 +797,13 @@ function GeneralTab(): React.JSX.Element {
   const providers = useProviders()
   const info = useInfo()
   const [prompt, setPrompt] = useState('')
+  const [proxy, setProxy] = useState('')
   useEffect(() => {
     if (settings.data) setPrompt(settings.data.systemPrompt)
   }, [settings.data?.systemPrompt]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (settings.data) setProxy(settings.data.httpProxy)
+  }, [settings.data?.httpProxy]) // eslint-disable-line react-hooks/exhaustive-deps
   const update = useMutation({
     mutationFn: (patch: Partial<AppSettings>) => api.patch<AppSettings>('/api/settings', patch),
     onSuccess: (data) => qc.setQueryData(keys.settings, data),
@@ -886,6 +890,24 @@ function GeneralTab(): React.JSX.Element {
         <Row title="Max agent steps" hint="Stops runaway tool loops.">
           <Input type="number" min={1} max={100} className="w-20" value={s.maxAgentSteps} onChange={(e) => update.mutate({ maxAgentSteps: Math.max(1, Math.min(100, Number(e.target.value) || 25)) })} />
         </Row>
+        <div className="py-3">
+          <p className="text-sm font-medium">HTTP proxy</p>
+          <p className="text-xs text-muted-foreground">
+            Used for provider APIs and web tools. Leave empty for a direct connection. Example: http://127.0.0.1:7890
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Input
+              value={proxy}
+              onChange={(e) => setProxy(e.target.value)}
+              placeholder="http://127.0.0.1:7890"
+              spellCheck={false}
+              className="max-w-md font-mono text-sm"
+            />
+            <Button size="sm" disabled={proxy === s.httpProxy} onClick={() => update.mutate({ httpProxy: proxy })}>
+              Save
+            </Button>
+          </div>
+        </div>
       </section>
 
       {info.data && (

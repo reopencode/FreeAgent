@@ -1,4 +1,5 @@
 export * from './api-types'
+export * from './http-proxy'
 export * from './types'
 export * from './util'
 export * from './secrets'
