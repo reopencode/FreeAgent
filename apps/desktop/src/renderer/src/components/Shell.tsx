@@ -9,6 +9,7 @@ import { Sidebar } from './Sidebar'
 import { ApprovalBanner } from './ApprovalBanner'
 import { ChatView } from '@/views/ChatView'
 import { AutomationsView } from '@/views/AutomationsView'
+import { WorkflowsView } from '@/views/WorkflowsView'
 import { ProjectsView } from '@/views/ProjectsView'
 import { CustomizeView } from '@/views/CustomizeView'
 
@@ -147,6 +148,7 @@ export function Shell(): React.JSX.Element {
         <div className="min-h-0 flex-1">
           {route.view === 'chat' && <ChatView key={route.chatId ?? `new-${route.projectId ?? ''}`} chatId={route.chatId} projectId={route.projectId} />}
           {route.view === 'automations' && <AutomationsView />}
+          {route.view === 'workflows' && <WorkflowsView workflowId={route.workflowId} />}
           {route.view === 'projects' && <ProjectsView projectId={route.projectId} />}
           {route.view === 'customize' && <CustomizeView tab={route.tab} />}
         </div>

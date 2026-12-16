@@ -3,6 +3,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 export type Route =
   | { view: 'chat'; chatId?: string; projectId?: string }
   | { view: 'automations'; automationId?: string }
+  | { view: 'workflows'; workflowId?: string }
   | { view: 'projects'; projectId?: string }
   | { view: 'customize'; tab?: 'providers' | 'integrations' | 'mcp' | 'general' }
 

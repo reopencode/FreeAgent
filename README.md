@@ -6,7 +6,7 @@ A desktop AI agent that does its work with the free AI you already have:
 - **Free web plans:** Grok, ChatGPT, Gemini, Claude, DeepSeek, Pi, Kimi and Z.ai, driven through a real browser that you sign in to once.
 - **Local coding agents:** OpenCode, Kiro CLI and Kilo CLI.
 
-The left sidebar has **New chat**, **Automations**, **Projects** and **Customize**, plus your recent chats.
+The left sidebar has **New chat**, **Automations**, **Workflows**, **Projects** and **Customize**, plus your recent chats.
 
 FreeAgent also runs a local server, so other tools can use your free providers:
 
@@ -52,6 +52,7 @@ A video of the same interaction: [chat-demo.mp4](docs/media/chat_demo.mp4).
 | Approvals | In Agent mode, writing files and running commands wait for **Allow** or **Deny**, unless you turn on auto-approve. |
 | Projects | Shared instructions, text files used as context, and a working folder for the agent and coding apps. |
 | Automations | Saved prompts that run on a cron schedule or on demand, with a stored run history. |
+| Workflows | A canvas of one trigger (manual or cron), then agent, condition, and output steps. Automations stay a single prompt. |
 | Customize | Provider keys (encrypted on disk), browser sign-ins, CSS selector overrides for the websites, provider order, MCP servers, gateway URLs, theme and agent settings. |
 
 ## Run it locally
@@ -250,6 +251,7 @@ Checked against the current app. Shipped behavior stays in the sections above.
 
 - [x] **Projects.** A name, description, shared instructions, uploaded text files, and a working folder for the agent and the coding apps.
 - [x] **Automations.** A saved prompt on a cron schedule or run on demand, with the run history stored.
+- [x] **Workflows.** A canvas with one manual or cron trigger, then agent, condition, and output steps. A run follows one branch of a condition and saves the output steps. Automations stay a single prompt.
 
 **Other apps can call FreeAgent**
 

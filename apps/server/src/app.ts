@@ -26,6 +26,8 @@ import {
   saveSkill,
   readChatMedia,
   removeChatMedia,
+  resumeFrom,
+  validateWorkflowGraph,
   type AgentEvent,
   type AppSettings,
   type Attachment,
@@ -34,12 +36,15 @@ import {
   type Core,
   type IncomingAttachment,
   type ModelOption,
-  type ServerInfo
+  type ServerInfo,
+  type Workflow,
+  type WorkflowGraph
 } from '@freeagent/core'
 import { mcpStdioScript, type ServerConfig } from './config'
 import { gatewayRoutes } from './gateway/routes'
 import { createMcpServer } from './mcp-server'
 import { Scheduler } from './scheduler'
+import { WorkflowScheduler } from './workflow-scheduler'
 
 const MODES: ChatMode[] = ['chat', 'agent', 'council']
 
@@ -79,7 +84,7 @@ export function serverInfo(cfg: ServerConfig): ServerInfo {
   }
 }
 
-export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler): Hono {
+export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler, workflows = new WorkflowScheduler(core)): Hono {
   const app = new Hono()
   const running = new Map<string, AbortController>()
   const { store, registry } = core
@@ -384,6 +389,71 @@ export function createApp(core: Core, cfg: ServerConfig, scheduler: Scheduler): 
 
   app.post('/api/automations/:id/cancel', (c) => c.json({ ok: scheduler.cancel(c.req.param('id')) }))
   app.get('/api/automations/:id/runs', (c) => c.json(store.listRuns(c.req.param('id'))))
+
+  // Workflows
+
+  const withWorkflow = (w: Workflow) => {
+    const latest = store.listWorkflowRuns(w.id, 1)[0]
+    return { ...w, nextRunAt: workflows.nextRun(w.id), running: workflows.isRunning(w.id), lastStatus: latest?.status ?? null }
+  }
+
+  app.get('/api/workflows', (c) => c.json(store.listWorkflows().map(withWorkflow)))
+
+  app.post('/api/workflows', async (c) => {
+    const b = await body<{ name?: string }>(c)
+    if (!b.name?.trim()) return bad(c, 'Name is required')
+    const w = store.createWorkflow(b.name.trim())
+    workflows.schedule(w)
+    return c.json(withWorkflow(w), 201)
+  })
+
+  app.get('/api/workflows/:id', (c) => {
+    const w = store.getWorkflow(c.req.param('id'))
+    return w ? c.json(withWorkflow(w)) : bad(c, 'Workflow not found', 404)
+  })
+
+  app.patch('/api/workflows/:id', async (c) => {
+    const b = await body<{ name?: string; enabled?: boolean; graph?: WorkflowGraph }>(c)
+    if (b.name !== undefined && !b.name.trim()) return bad(c, 'Name is required')
+    if (b.enabled !== undefined && typeof b.enabled !== 'boolean') return bad(c, 'Enabled must be true or false')
+    if (b.graph) {
+      const err = validateWorkflowGraph(b.graph)
+      if (err) return bad(c, err)
+    }
+    const w = store.updateWorkflow(c.req.param('id'), {
+      ...(b.name !== undefined ? { name: b.name.trim() } : {}),
+      ...(b.enabled !== undefined ? { enabled: b.enabled } : {}),
+      ...(b.graph ? { graph: b.graph } : {})
+    })
+    if (!w) return bad(c, 'Workflow not found', 404)
+    workflows.schedule(w)
+    return c.json(withWorkflow(w))
+  })
+
+  app.delete('/api/workflows/:id', (c) => {
+    workflows.cancel(c.req.param('id'))
+    workflows.unschedule(c.req.param('id'))
+    store.deleteWorkflow(c.req.param('id'))
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/workflows/:id/run', async (c) => {
+    const w = store.getWorkflow(c.req.param('id'))
+    if (!w) return bad(c, 'Workflow not found', 404)
+    if (workflows.isRunning(w.id)) return bad(c, 'Already running', 409)
+    const b = await body<{ fromNodeId?: string }>(c)
+    if (b.fromNodeId) {
+      const latest = store.listWorkflowRuns(w.id, 1)[0]
+      if (!latest || latest.status === 'running') return bad(c, 'No stopped run to continue')
+      const resume = resumeFrom(latest.steps, b.fromNodeId)
+      if (typeof resume === 'string') return bad(c, resume)
+    }
+    void workflows.run(w.id, b.fromNodeId || undefined).catch(() => undefined)
+    return c.json({ ok: true }, 202)
+  })
+
+  app.post('/api/workflows/:id/cancel', (c) => c.json({ ok: workflows.cancel(c.req.param('id')) }))
+  app.get('/api/workflows/:id/runs', (c) => c.json(store.listWorkflowRuns(c.req.param('id'))))
 
   // Providers
 

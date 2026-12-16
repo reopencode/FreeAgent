@@ -16,10 +16,15 @@ import type {
   ProjectFile,
   ProviderSettings,
   RunStatus,
-  StoredMessage
+  StoredMessage,
+  Workflow,
+  WorkflowGraph,
+  WorkflowRun,
+  WorkflowStepResult
 } from './api-types'
 import { Secrets } from './secrets'
 import { id, now, safeJson, today } from './util'
+import { starterGraph } from './workflow/graph'
 
 type Row = Record<string, SQLInputValue>
 
@@ -125,6 +130,28 @@ const MIGRATIONS: string[] = [
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  `,
+  `
+  CREATE TABLE workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    graph TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE workflow_runs (
+    id TEXT PRIMARY KEY,
+    workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    output TEXT NOT NULL DEFAULT '',
+    steps TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX workflow_runs_workflow ON workflow_runs(workflow_id, started_at DESC);
   `
 ]
 
@@ -469,6 +496,108 @@ export class Store {
     )
   }
 
+  // Workflows
+
+  listWorkflows(): Workflow[] {
+    return this.all('SELECT * FROM workflows ORDER BY updated_at DESC').map(toWorkflow)
+  }
+
+  getWorkflow(workflowId: string): Workflow | undefined {
+    const row = this.get('SELECT * FROM workflows WHERE id = ?', workflowId)
+    return row ? toWorkflow(row) : undefined
+  }
+
+  createWorkflow(name: string): Workflow {
+    const createdAt = now()
+    const w: Workflow = {
+      id: id('wf_'),
+      name,
+      graph: starterGraph(),
+      enabled: true,
+      lastRunAt: null,
+      nextRunAt: null,
+      createdAt,
+      updatedAt: createdAt
+    }
+    this.run(
+      'INSERT INTO workflows (id, name, graph, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      w.id,
+      w.name,
+      JSON.stringify(w.graph),
+      1,
+      w.createdAt,
+      w.updatedAt
+    )
+    return w
+  }
+
+  updateWorkflow(workflowId: string, patch: Partial<Pick<Workflow, 'name' | 'graph' | 'enabled'>>): Workflow | undefined {
+    const w = this.getWorkflow(workflowId)
+    if (!w) return undefined
+    const next: Workflow = {
+      ...w,
+      name: patch.name ?? w.name,
+      graph: patch.graph ?? w.graph,
+      enabled: patch.enabled ?? w.enabled,
+      updatedAt: now()
+    }
+    this.run(
+      'UPDATE workflows SET name = ?, graph = ?, enabled = ?, updated_at = ? WHERE id = ?',
+      next.name,
+      JSON.stringify(next.graph),
+      next.enabled ? 1 : 0,
+      next.updatedAt,
+      w.id
+    )
+    return next
+  }
+
+  deleteWorkflow(workflowId: string): void {
+    this.run('DELETE FROM workflows WHERE id = ?', workflowId)
+  }
+
+  listWorkflowRuns(workflowId: string, limit = 30): WorkflowRun[] {
+    return this.all('SELECT * FROM workflow_runs WHERE workflow_id = ? ORDER BY started_at DESC LIMIT ?', workflowId, limit).map(toWorkflowRun)
+  }
+
+  getWorkflowRun(runId: string): WorkflowRun | undefined {
+    const row = this.get('SELECT * FROM workflow_runs WHERE id = ?', runId)
+    return row ? toWorkflowRun(row) : undefined
+  }
+
+  startWorkflowRun(workflowId: string): WorkflowRun {
+    const r: WorkflowRun = {
+      id: id('wfr_'),
+      workflowId,
+      status: 'running',
+      output: '',
+      steps: [],
+      error: null,
+      startedAt: now(),
+      finishedAt: null
+    }
+    this.run('INSERT INTO workflow_runs (id, workflow_id, status, started_at) VALUES (?, ?, ?, ?)', r.id, workflowId, r.status, r.startedAt)
+    this.run('UPDATE workflows SET last_run_at = ? WHERE id = ?', r.startedAt, workflowId)
+    return r
+  }
+
+  /** Writes step progress while the run is still going. */
+  updateWorkflowRunSteps(runId: string, steps: WorkflowStepResult[], output: string): void {
+    this.run('UPDATE workflow_runs SET steps = ?, output = ? WHERE id = ?', JSON.stringify(steps), output, runId)
+  }
+
+  finishWorkflowRun(runId: string, result: { status: RunStatus; output: string; steps: WorkflowStepResult[]; error?: string | null }): void {
+    this.run(
+      'UPDATE workflow_runs SET status = ?, output = ?, steps = ?, error = ?, finished_at = ? WHERE id = ?',
+      result.status,
+      result.output,
+      JSON.stringify(result.steps),
+      result.error ?? null,
+      now(),
+      runId
+    )
+  }
+
   // Providers
 
   getProviderSettings(providerId: string): ProviderSettings | undefined {
@@ -705,6 +834,32 @@ function toAutomation(r: Row): Automation {
     lastRunAt: r.last_run_at == null ? null : Number(r.last_run_at),
     nextRunAt: null,
     createdAt: Number(r.created_at)
+  }
+}
+
+function toWorkflow(r: Row): Workflow {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    graph: safeJson<WorkflowGraph>(r.graph as string, { nodes: [], edges: [] }),
+    enabled: !!r.enabled,
+    lastRunAt: r.last_run_at == null ? null : Number(r.last_run_at),
+    nextRunAt: null,
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at)
+  }
+}
+
+function toWorkflowRun(r: Row): WorkflowRun {
+  return {
+    id: String(r.id),
+    workflowId: String(r.workflow_id),
+    status: String(r.status) as RunStatus,
+    output: String(r.output ?? ''),
+    steps: safeJson<WorkflowStepResult[]>(r.steps as string, []),
+    error: (r.error as string | null) ?? null,
+    startedAt: Number(r.started_at),
+    finishedAt: r.finished_at == null ? null : Number(r.finished_at)
   }
 }
 

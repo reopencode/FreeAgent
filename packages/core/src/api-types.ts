@@ -131,6 +131,76 @@ export interface AutomationRun {
   finishedAt: number | null
 }
 
+export type WorkflowNodeKind = 'trigger' | 'agent' | 'condition' | 'output'
+export type WorkflowTriggerType = 'manual' | 'schedule'
+export type WorkflowConditionOp = 'contains' | 'equals' | 'nonempty' | 'regex'
+export type WorkflowBranch = 'yes' | 'no'
+
+interface WorkflowNodeBase {
+  id: string
+  name: string
+  x: number
+  y: number
+}
+
+export type WorkflowNode =
+  | (WorkflowNodeBase & { kind: 'trigger'; trigger: WorkflowTriggerType; schedule: string | null })
+  | (WorkflowNodeBase & {
+      kind: 'agent'
+      prompt: string
+      mode: ChatMode
+      target: string
+      projectId: string | null
+      /** When false, this step does not receive the connected step's reply. Missing means yes. */
+      usePrevious?: boolean
+    })
+  | (WorkflowNodeBase & { kind: 'condition'; op: WorkflowConditionOp; value: string })
+  | (WorkflowNodeBase & { kind: 'output' })
+
+export interface WorkflowEdge {
+  id: string
+  source: string
+  target: string
+  sourceHandle: WorkflowBranch | null
+}
+
+export interface WorkflowGraph {
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+}
+
+export interface Workflow {
+  id: string
+  name: string
+  graph: WorkflowGraph
+  enabled: boolean
+  lastRunAt: number | null
+  nextRunAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface WorkflowStepResult {
+  nodeId: string
+  name: string
+  kind: WorkflowNodeKind
+  status: 'running' | 'success' | 'error'
+  input: string
+  output: string
+  error: string | null
+}
+
+export interface WorkflowRun {
+  id: string
+  workflowId: string
+  status: RunStatus
+  output: string
+  steps: WorkflowStepResult[]
+  error: string | null
+  startedAt: number
+  finishedAt: number | null
+}
+
 export interface ProviderSettings {
   id: string
   enabled: boolean

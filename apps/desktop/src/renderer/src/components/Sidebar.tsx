@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Clock, FolderKanban, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Clock, FolderKanban, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Search, SlidersHorizontal, Trash2, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -15,6 +15,7 @@ import { Logo } from './Logo'
 const NAV: { label: string; icon: typeof Clock; route: Route; match: Route['view'] }[] = [
   { label: 'New chat', icon: MessageSquarePlus, route: { view: 'chat' }, match: 'chat' },
   { label: 'Automations', icon: Clock, route: { view: 'automations' }, match: 'automations' },
+  { label: 'Workflows', icon: Workflow, route: { view: 'workflows' }, match: 'workflows' },
   { label: 'Projects', icon: FolderKanban, route: { view: 'projects' }, match: 'projects' },
   { label: 'Customize', icon: SlidersHorizontal, route: { view: 'customize' }, match: 'customize' }
 ]

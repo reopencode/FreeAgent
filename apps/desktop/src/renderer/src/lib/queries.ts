@@ -4,6 +4,7 @@ import type {
   Automation,
   AutomationRun,
   Chat,
+  RunStatus,
   McpServerConfig,
   MemoryFact,
   ModelOption,
@@ -13,7 +14,9 @@ import type {
   ProviderSummary,
   ServerInfo,
   SkillInfo,
-  StoredMessage
+  StoredMessage,
+  Workflow,
+  WorkflowRun
 } from '@core/api-types'
 import { api } from './api'
 
@@ -23,6 +26,7 @@ export const queryClient = new QueryClient({
 
 export type ProjectListItem = Project & { chatCount: number; fileCount: number }
 export type AutomationItem = Automation & { running: boolean }
+export type WorkflowItem = Workflow & { running: boolean; lastStatus: RunStatus | null }
 export interface PendingApproval {
   id: string
   chatId?: string
@@ -40,6 +44,9 @@ export const keys = {
   project: (id: string) => ['project', id] as const,
   automations: ['automations'] as const,
   runs: (id: string) => ['runs', id] as const,
+  workflows: ['workflows'] as const,
+  workflow: (id: string) => ['workflow', id] as const,
+  workflowRuns: (id: string) => ['workflow-runs', id] as const,
   providers: ['providers'] as const,
   models: ['models'] as const,
   providerModels: (id: string) => ['provider-models', id] as const,
@@ -76,6 +83,17 @@ export const useAutomations = () =>
   useQuery({ queryKey: keys.automations, queryFn: () => api.get<AutomationItem[]>('/api/automations'), refetchInterval: 5_000 })
 export const useRuns = (id: string | undefined) =>
   useQuery({ queryKey: keys.runs(id ?? ''), queryFn: () => api.get<AutomationRun[]>(`/api/automations/${id}/runs`), enabled: !!id, refetchInterval: 4_000 })
+export const useWorkflows = () =>
+  useQuery({ queryKey: keys.workflows, queryFn: () => api.get<WorkflowItem[]>('/api/workflows'), refetchInterval: 5_000 })
+export const useWorkflow = (id: string | undefined) =>
+  useQuery({ queryKey: keys.workflow(id ?? ''), queryFn: () => api.get<WorkflowItem>(`/api/workflows/${id}`), enabled: !!id })
+export const useWorkflowRuns = (id: string | undefined) =>
+  useQuery({
+    queryKey: keys.workflowRuns(id ?? ''),
+    queryFn: () => api.get<WorkflowRun[]>(`/api/workflows/${id}/runs`),
+    enabled: !!id,
+    refetchInterval: 1_000
+  })
 export const useProviders = () => useQuery({ queryKey: keys.providers, queryFn: () => api.get<ProviderSummary[]>('/api/providers') })
 export const useModels = () => useQuery({ queryKey: keys.models, queryFn: () => api.get<{ auto: string[]; models: ModelOption[] }>('/api/models'), staleTime: 60_000 })
 export const useProviderModels = (id: string, enabled: boolean) =>
