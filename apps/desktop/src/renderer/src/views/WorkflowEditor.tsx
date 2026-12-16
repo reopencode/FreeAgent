@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ChatMode,
   Workflow,
@@ -282,6 +282,7 @@ function WorkflowCanvas({ workflow }: { workflow: WorkflowItem }): React.JSX.Ele
   const [enabled, setEnabled] = useState(workflow.enabled)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+  const runListRef = useRef<HTMLDivElement>(null)
   const [customFor, setCustomFor] = useState<string | null>(null)
   const selected = nodes.find((n) => n.id === selectedId) ?? null
   const customCron =
@@ -327,6 +328,13 @@ function WorkflowCanvas({ workflow }: { workflow: WorkflowItem }): React.JSX.Ele
     if (!selectedEdgeId) return
     setEdges((current) => current.filter((e) => e.id !== selectedEdgeId))
     setSelectedEdgeId(null)
+  }
+
+  const selectNode = (id: string): void => {
+    setSelectedId(id)
+    setSelectedEdgeId(null)
+    setNodes((current) => current.map((n) => ({ ...n, selected: n.id === id })))
+    setEdges((current) => current.map((e) => ({ ...e, selected: false })))
   }
 
   const save = useMutation({
@@ -429,6 +437,13 @@ function WorkflowCanvas({ workflow }: { workflow: WorkflowItem }): React.JSX.Ele
     latest?.steps.forEach((s, i) => map.set(s.nodeId, { status: s.status, order: i + 1 }))
     return map
   }, [latest])
+
+  useEffect(() => {
+    if (!selectedId) return
+    runListRef.current
+      ?.querySelector(`[data-node-id="${CSS.escape(selectedId)}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [selectedId])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -743,7 +758,7 @@ function WorkflowCanvas({ workflow }: { workflow: WorkflowItem }): React.JSX.Ele
             </p>
             {!latest && <p className="text-sm text-muted-foreground">No runs yet.</p>}
             {latest && (
-              <div className="space-y-2">
+              <div ref={runListRef} className="space-y-2">
                 <p className="text-xs text-muted-foreground">
                   {latest.status === 'running'
                     ? 'Running'
@@ -752,20 +767,38 @@ function WorkflowCanvas({ workflow }: { workflow: WorkflowItem }): React.JSX.Ele
                       : 'Failed'}
                 </p>
                 {latest.error && <p className="text-sm text-destructive">{latest.error}</p>}
-                {latest.steps.map((s) => (
-                  <div key={s.nodeId} className="rounded-md border p-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="text-muted-foreground">{s.status}</span>
-                    </div>
-                    {s.error && <p className="mt-1 text-xs text-destructive">{s.error}</p>}
-                    {s.output && (
-                      <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-xs text-muted-foreground">
-                        {s.output}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                {latest.steps.map((s) => {
+                  const open = s.nodeId === selectedId
+                  return (
+                    <button
+                      key={s.nodeId}
+                      type="button"
+                      data-node-id={s.nodeId}
+                      aria-pressed={open}
+                      onClick={() => selectNode(s.nodeId)}
+                      className={cn(
+                        'w-full rounded-md border p-2 text-left',
+                        open && 'ring-2 ring-primary'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium">{s.name}</span>
+                        <span className="text-muted-foreground">{s.status}</span>
+                      </div>
+                      {s.error && <p className="mt-1 text-xs text-destructive">{s.error}</p>}
+                      {s.output && (
+                        <p
+                          className={cn(
+                            'mt-1 whitespace-pre-wrap text-xs text-muted-foreground',
+                            !open && 'line-clamp-4'
+                          )}
+                        >
+                          {s.output}
+                        </p>
+                      )}
+                    </button>
+                  )
+                })}
                 {latest.output && (
                   <div className="pt-1">
                     <Markdown text={latest.output} />
